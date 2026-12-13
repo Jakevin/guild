@@ -9,9 +9,11 @@
     <link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16" />
     <title>Guild — 新增子代理</title>
     <link rel="stylesheet" href="/style.css?v=motion-more" />
-    <script src="/i18n.js"></script>
+    <script src="/i18n.js?v=bot-del"></script>
+    <script src="/shared/shell.js"></script>
   </head>
   <body class="app skills-add-page" data-i18n-page="subagentsAdd">
+    <div class="nav-scrim" id="nav-scrim" hidden></div>
     <aside class="sidebar">
       <div class="side-brand"><a class="logo" href="/">Guild</a></div>
       <nav class="side-nav">
@@ -24,6 +26,9 @@
     </aside>
     <section class="pane">
       <header class="pane-head">
+        <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" data-i18n-aria="nav.menu" aria-label="選單">
+          <span class="nav-toggle-bars" aria-hidden="true"></span>
+        </button>
         <h1 data-i18n="subagentsAdd.title">新增子代理</h1>
       </header>
       <div class="page-body">

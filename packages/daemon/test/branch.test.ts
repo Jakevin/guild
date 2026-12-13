@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { closeServer, listen as listenApp } from "./app.ts";
+import { readPageBundle } from "./public-source.ts";
 import { writeModelsFile } from "../src/llm.ts";
 import { BRANCH_CONTEXT_CAP, GuildStore } from "../src/store.ts";
 
@@ -33,7 +34,7 @@ async function json(
 }
 
 test("message actions put 分支 after 重問", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   const i18n = readFileSync(I18N, "utf8");
   const css = readFileSync(CHAT_CSS, "utf8");
   assert.match(html, /data-retry/);
@@ -169,7 +170,7 @@ test("createBranch copies Channel.md and the last 20 parent messages", () => {
 });
 
 test("hall 結案 is for branches; 刪除 stays on root quests", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   const i18n = readFileSync(I18N, "utf8");
   assert.match(html, /id="channel-md-del"/);
   assert.match(html, /\/channels\/.+\/close/);

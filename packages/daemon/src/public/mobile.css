@@ -1,35 +1,9 @@
+@import url("/tokens.css");
 :root {
-  --enamel: #0B0E12;
-  --paper: #F3EFE6;
-  --ink: #0B0E12;
-  --steel: #A8B0BC;
-  --signal: #C9A227;
-  --bg: #0B0E12;
-  --panel: #10141A;
-  --lift: #161C24;
-  --card: #161C24;
-  --bubble: #222222;
-  --you: #B6D4C4;
-  --you-text: #1A2420;
-  --assistant: #ececec;
-  --code: #DF4F5E;
-  --code-bg: #543639;
-  --text: #E8E4DC;
-  --muted: #8B8F96;
-  --line: #1C222C;
-  --fill: #141A22;
-  --ok: #9fdfb2;
-  --danger: #f0a8a8;
-  --press: 0.97;
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --press-ms: 140ms;
-  --hover-ms: 160ms;
-  --tap: 44px;
-  --focus: 0 0 0 2px var(--bg), 0 0 0 3px var(--steel);
   --vvh: 100dvh;
   color: var(--text);
   background: var(--bg);
-  font-family: "SF Pro Text", "PingFang TC", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-sans);
   line-height: 1.45;
 }
 * { box-sizing: border-box; }
@@ -221,12 +195,31 @@ textarea:focus-visible {
   flex-direction: column;
   gap: 2px;
 }
+.nav-copy .nav-top {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
 .nav-copy strong {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 600;
   font-size: 0.95rem;
+}
+.nav-time {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .nav-copy em {
   font-style: normal;
@@ -418,13 +411,13 @@ a.main-empty:hover { text-decoration: underline; }
 .assistant-text p:last-child { margin-bottom: 0; }
 .assistant-text a { color: #d8dce0; }
 .assistant-text a.md-file {
-  color: var(--code);
-  background: var(--code-bg);
-  border: 1px solid var(--code-bg);
-  border-radius: 6px;
-  padding: 0.1em 0.35em;
-  text-decoration: underline;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text);
+  background: var(--fill);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.1em 0.4em;
+  text-decoration: none;
+  font-family: var(--font-mono);
   font-size: 0.86em;
   cursor: pointer;
 }

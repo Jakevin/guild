@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { closeServer, listen as listenApp, tempHome } from "./app.ts";
+import { readCssBundle, readPageBundle } from "./public-source.ts";
 
 const MOBILE_HTML = fileURLToPath(
   new URL("../src/public/mobile.html", import.meta.url),
@@ -62,8 +63,8 @@ test("GET /m serves a dedicated away page, not the hall", async () => {
 });
 
 test("away page is a lite client: list, live, @ send, large taps", () => {
-  const html = readFileSync(MOBILE_HTML, "utf8");
-  const css = readFileSync(MOBILE_CSS, "utf8");
+  const html = readPageBundle(MOBILE_HTML);
+  const css = readCssBundle(MOBILE_CSS);
   assert.match(html, /#c\//);
   assert.match(html, /#d\//);
   assert.match(html, /#b\//);
@@ -109,7 +110,7 @@ test("away page is a lite client: list, live, @ send, large taps", () => {
 });
 
 test("away page shares the hall's enamel tokens and press language", () => {
-  const css = readFileSync(MOBILE_CSS, "utf8");
+  const css = readCssBundle(MOBILE_CSS);
   assert.match(css, /--enamel:/);
   assert.match(css, /--paper:/);
   assert.match(css, /--bubble:\s*#222222/);
@@ -145,8 +146,8 @@ test("away page shares the hall's enamel tokens and press language", () => {
 });
 
 test("away page locks the five seats and can steer a live turn", () => {
-  const html = readFileSync(MOBILE_HTML, "utf8");
-  const chat = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(MOBILE_HTML);
+  const chat = readPageBundle(CHAT_HTML);
   for (const page of [html, chat]) {
     assert.match(page, /SEAT_HUE/);
     assert.match(page, /infra: "#5b8def"/);

@@ -27,6 +27,7 @@ import {
 import { OPENCODE_FREE_PROVIDER_ID } from "../src/opencode-free.ts";
 import { clipNavPreview, GuildStore } from "../src/store.ts";
 import { closeServer, listen as listenApp, tempHome as makeHome } from "./app.ts";
+import { fetchPageBundle, readCssBundle, readPageBundle } from "./public-source.ts";
 
 const DAEMON_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
@@ -462,7 +463,8 @@ test("daemon CLI persists a bot across two launches", async () => {
       defaultPositionId: position.id,
     });
     const libraryPage = await fetch(`${origin}/library`);
-    assert.match(await libraryPage.clone().text(), /\/library\/skills\/host/);
+    const libraryBundle = await fetchPageBundle(origin, await libraryPage.clone().text());
+    assert.match(libraryBundle, /\/library\/skills\/host/);
     const studioPage = await fetch(`${origin}/studio`);
     assert.match(libraryPage.headers.get("content-type") ?? "", /text\/html/);
     assert.match(studioPage.headers.get("content-type") ?? "", /text\/html/);
@@ -614,7 +616,7 @@ test("create bot from markdown drafts and catalog skills", async () => {
 test("home is chat and studio is the roster", () => {
   assert.equal(DEFAULT_GUILD_HOST, "127.0.0.1");
   assert.equal(DEFAULT_GUILD_PORT, 7420);
-  const home = readFileSync(CHAT_HTML, "utf8");
+  const home = readPageBundle(CHAT_HTML);
   assert.match(home, /密談/);
   assert.match(home, /href="\/studio"/);
   assert.match(home, /編制/);
@@ -624,7 +626,8 @@ test("home is chat and studio is the roster", () => {
   assert.match(home, /data-i18n="model\.settings">狀態欄/);
   assert.doesNotMatch(home, /模型設定/);
   assert.match(home, /composer-card/);
-  assert.match(home, /Ask anything/);
+  assert.match(home, /輸入訊息…/);
+  assert.match(home, /data-i18n-placeholder="askAnything"/);
   assert.match(home, /\/i18n\.js/);
   assert.match(home, /sidebar-resizer/);
   assert.match(home, /id="nav-toggle"/);
@@ -666,9 +669,8 @@ test("home is chat and studio is the roster", () => {
   assert.match(home, /function askConfirm/);
   assert.match(home, /function deleteChatMessage/);
   assert.doesNotMatch(home, /confirm\(t\("msg.deleteConfirm"\)\)/);
-  const chatCss = readFileSync(
+  const chatCss = readCssBundle(
     fileURLToPath(new URL("../src/public/chat.css", import.meta.url)),
-    "utf8",
   );
   assert.match(chatCss, /body\.grok \.sidebar/);
   assert.match(chatCss, /\.nav-scroll \{[\s\S]*?overflow-y:\s*auto/);
@@ -677,8 +679,7 @@ test("home is chat and studio is the roster", () => {
   assert.doesNotMatch(chatCss, /data-nav-sec="dms"\],\s*\n\.nav-sec\[data-nav-sec="cron"\] \{\s*\n\s*flex:\s*1 1 0;/);
   assert.match(chatCss, /\.sec-ico/);
   assert.match(chatCss, /\.sec-chev \{[\s\S]*?border-width:\s*5px 4px 0/);
-  assert.match(chatCss, /\.nav-sec\.folded \.sec-chev \{[\s\S]*?border-width:\s*0 4px 5px/);
-  assert.doesNotMatch(chatCss, /folded \.sec-chev \{ transform: rotate/);
+  assert.match(chatCss, /\.nav-sec\.folded \.sec-chev \{ transform: rotate\(180deg\)/);
   assert.match(chatCss, /#cron-nav/);
   assert.match(chatCss, /\.cron-sheet/);
   assert.match(
@@ -716,11 +717,10 @@ test("home is chat and studio is the roster", () => {
   assert.match(chatCss, /\.primary:active:not\(:disabled\)/);
   assert.match(chatCss, /prefers-reduced-motion:\s*reduce/);
   assert.doesNotMatch(chatCss, /transition:\s*all/);
-  assert.match(chatCss, /Quest board/);
-  assert.match(chatCss, /#16100B/);
-  assert.match(chatCss, /--plaque:\s*var\(--notice\)/);
-  assert.match(chatCss, /--board-edge:\s*#6B4228/);
-  assert.match(chatCss, /repeating-linear-gradient\(\s*90deg/);
+  assert.match(chatCss, /Unified Dark Enamel sidebar/);
+  assert.match(chatCss, /box-shadow:\s*inset 2px 0 0 var\(--paper\)/);
+  assert.doesNotMatch(chatCss, /Quest board/);
+  assert.doesNotMatch(chatCss, /#16100B/i);
   assert.match(chatCss, /\.members-stack \.avatar \+ \.avatar/);
   assert.match(chatCss, /\.notice-party \.members-stack \.avatar \+ \.avatar/);
   assert.doesNotMatch(
@@ -863,8 +863,8 @@ test("home is chat and studio is the roster", () => {
   assert.match(home, /function queueTargetLabel/);
   assert.match(home, /steer\.waitingTo/);
   assert.doesNotMatch(home, /\.disabled = stop/);
-  const library = readFileSync(LIBRARY_HTML, "utf8");
-  const studio = readFileSync(STUDIO_HTML, "utf8");
+  const library = readPageBundle(LIBRARY_HTML);
+  const studio = readPageBundle(STUDIO_HTML);
   assert.match(studio, /id="delete-bot"/);
   assert.match(studio, /roster-bot/);
   assert.match(studio, /bot\.name \|\| bot\.handle/);
@@ -888,9 +888,8 @@ test("home is chat and studio is the roster", () => {
   assert.match(library, /toggleTag\(/);
   assert.match(library, /activeTags\.clear\(\)/);
   assert.doesNotMatch(library, /activeTags\.add\(tag\);[\s\S]*activeTags\.add\(/);
-  const style = readFileSync(
+  const style = readCssBundle(
     fileURLToPath(new URL("../src/public/style.css", import.meta.url)),
-    "utf8",
   );
   assert.match(style, /--bg:\s*#0B0E12/);
   assert.match(style, /--paper:\s*#F3EFE6/);
@@ -898,9 +897,11 @@ test("home is chat and studio is the roster", () => {
   assert.match(style, /a\.btn[^{]*\{[^}]*background:\s*var\(--paper\)/);
   assert.match(style, /button:where\(:hover\):where\(:not\(:disabled\)\)/);
   assert.match(style, /button:where\(:active\):where\(:not\(:disabled\)\)/);
-  assert.match(style, /\.rpg-npc:hover \{ background: transparent/);
-  assert.match(style, /\.rpg-exit:active/);
-  assert.match(style, /\.rpg-acts a:active/);
+  assert.match(style, /@media \(max-width:\s*760px\)[\s\S]*?\.nav-toggle/);
+  assert.match(style, /body\.nav-open \.sidebar/);
+  assert.match(style, /\.roster-overview/);
+  assert.match(style, /\.roster-grid/);
+  assert.match(style, /\.roster-card/);
   assert.match(style, /\.key-tab:focus-visible \{[\s\S]*box-shadow:\s*var\(--focus\)/);
   assert.doesNotMatch(style, /transition:\s*all/);
   assert.match(style, /grid-template-columns:\s*40px minmax\(0,\s*1fr\)/);
@@ -932,22 +933,16 @@ test("home is chat and studio is the roster", () => {
   assert.match(studio, /activeTags = new Set\(tag \? \[tag\] : \[\]\)/);
   assert.match(studio, /hostTag/);
   assert.doesNotMatch(studio, /id="save-hint"/);
-  assert.match(studio, /rpg-dialog/);
-  assert.doesNotMatch(studio, /const SPOTS/);
-  assert.match(studio, /inn-station/);
-  assert.match(studio, /npc-bust/);
-  assert.match(studio, /npc-blank/);
-  assert.match(studio, /if \(bot\.portrait\)/);
-  assert.match(studio, /id="rpg-face"/);
-  assert.match(style, /grid-template-rows:\s*auto auto/);
-  assert.match(style, /\.inn-actors \{[\s\S]*?grid-template-columns:\s*repeat\(4/);
-  assert.match(style, /\.rpg-npc \.npc-bust,\s*\.rpg-npc \.npc-blank \{[\s\S]*?width:\s*72px/);
-  assert.match(style, /\.rpg-face \{[\s\S]*?width:\s*56px/);
+  assert.match(studio, /roster-overview/);
+  assert.match(studio, /roster-grid/);
+  assert.match(studio, /roster-card/);
+  assert.match(studio, /studio-new-btn/);
+  assert.match(studio, /if \(bot\.portrait\)|avatarFace\(bot\)/);
+  assert.doesNotMatch(studio, /inn-street\.jpg/);
+  assert.doesNotMatch(studio, /fonts\.googleapis/);
   assert.match(home, /function portraitUrl/);
   assert.match(home, /function avatarFace/);
   assert.match(chatCss, /\.avatar img/);
-  assert.match(studio, /inn-street\.jpg/);
-  assert.match(studio, /進酒館/);
   assert.match(studio, /skillIds/);
   assert.match(studio, /data-check/);
   assert.match(studio, /lib-body/);
@@ -982,7 +977,7 @@ test("home is chat and studio is the roster", () => {
 });
 
 test("Freebuff hall copy: error prefix, web-bridge glyph, README default stays OpenCode Free", () => {
-  const chat = readFileSync(CHAT_HTML, "utf8");
+  const chat = readPageBundle(CHAT_HTML);
   assert.match(chat, /function modelGlyph/);
   assert.match(chat, /if \(kind === "web-bridge"\) return \{ mark: "◌"/);
   assert.doesNotMatch(chat, /kind === "web-bridge"[^;]*mark:\s*"web"/);
@@ -1099,7 +1094,7 @@ test("workspace seeds #general, invites a bot, and DMs that bot", async () => {
   try {
     const page = await fetch(`${origin}/chat`);
     assert.equal(page.status, 200);
-    const html = await page.text();
+    const html = await fetchPageBundle(origin, await page.text());
     assert.match(html, /members-btn/);
     assert.match(html, /members-pop/);
     assert.match(html, /密談/);
@@ -1382,7 +1377,7 @@ test("models.json can add a Pi-style provider", async () => {
   try {
     const page = await fetch(`${origin}/settings`);
     assert.equal(page.status, 200);
-    const html = await page.text();
+    const html = await fetchPageBundle(origin, await page.text());
     assert.match(html, /class="app settings-page"/);
     assert.match(html, /side-nav/);
     assert.match(html, /供應商/);
@@ -1645,7 +1640,7 @@ test("edit page serves studio HTML for an existing bot", async () => {
   const { server, origin } = await listen(tempHome());
   try {
     const response = await fetch(`${origin}/edit/bot-rd`);
-    const html = await response.text();
+    const html = await fetchPageBundle(origin, await response.text());
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type") ?? "", /text\/html/);
     assert.match(html, /編制/);

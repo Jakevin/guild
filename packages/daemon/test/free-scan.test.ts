@@ -18,6 +18,7 @@ import {
 } from "../src/free-scan.ts";
 import { publicModels } from "../src/llm.ts";
 import { guildUserAgent } from "../src/version.ts";
+import { readPageBundle } from "./public-source.ts";
 
 function tempHome(): string {
   return mkdtempSync(join(tmpdir(), "guild-free-scan-"));
@@ -199,9 +200,8 @@ describe("daily free-model scan", { concurrency: 1 }, () => {
   });
 
   test("settings shows the counts and still describes one Free row", () => {
-    const settings = readFileSync(
+    const settings = readPageBundle(
       fileURLToPath(new URL("../src/public/settings.html", import.meta.url)),
-      "utf8",
     );
     const i18n = readFileSync(
       fileURLToPath(new URL("../src/public/i18n.js", import.meta.url)),

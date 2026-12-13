@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { readPageBundle } from "./public-source.ts";
 
 const require = createRequire(import.meta.url);
 const { I18N, I18N_ROWS, t, setGuildLocale, guildLocale, tagLabel } = require(
@@ -128,19 +129,19 @@ test("every public page loads i18n.js", () => {
     assert.match(html, /data-i18n-page=/);
     assert.match(html, /href="\/favicon\.svg"/);
   }
-  const chat = readFileSync(CHAT, "utf8");
+  const chat = readPageBundle(CHAT);
   assert.match(chat, /sidebar-resizer/);
   assert.match(chat, /id="traj-q"/);
   assert.match(chat, /id="traj-btn"/);
   assert.doesNotMatch(chat, /locale-switch/);
-  const mobile = readFileSync(MOBILE, "utf8");
+  const mobile = readPageBundle(MOBILE);
   assert.match(mobile, /data-i18n-page="mobile"/);
   assert.doesNotMatch(mobile, /locale-switch/);
-  const settings = readFileSync(SETTINGS, "utf8");
+  const settings = readPageBundle(SETTINGS);
   assert.match(settings, /data-locale="zh-Hant"/);
   assert.match(settings, /data-locale="en"/);
   assert.match(settings, /sidebar-resizer/);
-  const studio = readFileSync(STUDIO, "utf8");
+  const studio = readPageBundle(STUDIO);
   assert.match(studio, /class="app bar-page"/);
   assert.match(studio, /sidebar-resizer/);
   assert.match(studio, /class="side-nav"/);
@@ -149,6 +150,10 @@ test("every public page loads i18n.js", () => {
   assert.match(studio, /id="side-hire"/);
   assert.match(studio, /roster-bot/);
   assert.match(studio, /bot\.name \|\| bot\.handle/);
+  const library = readPageBundle(LIBRARY);
+  assert.match(library, /data-locale="zh-Hant"/);
+  assert.match(library, /data-locale="en"/);
+  assert.doesNotMatch(studio, /fonts\.googleapis/);
   const mcpAdd = readFileSync(MCP_ADD, "utf8");
   assert.match(mcpAdd, /class="host-list"/);
   assert.match(mcpAdd, /class="host-row"/);
@@ -159,4 +164,14 @@ test("every public page loads i18n.js", () => {
   assert.match(mcpAdd, /本機 CLI，對話可直接用/);
   setGuildLocale("zh-Hant");
   assert.equal(t("mcp.host"), "本機 CLI，對話可直接用");
+});
+
+test("every static t() key in chat, mobile, and subpage bundles exists in I18N", () => {
+  const known = new Set(Object.keys(I18N["zh-Hant"]));
+  for (const page of [CHAT, MOBILE, SETTINGS, STUDIO, LIBRARY]) {
+    const bundle = readPageBundle(page);
+    for (const match of bundle.matchAll(/\bt\("([A-Za-z0-9_.]+)"\s*[,)]/g)) {
+      assert.ok(known.has(match[1]), `Missing i18n key ${match[1]} in bundle ${page}`);
+    }
+  }
 });

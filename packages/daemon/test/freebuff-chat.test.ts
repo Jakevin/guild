@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { readPageBundle } from "./public-source.ts";
 import {
   FREEBUFF_CHAT_DEFAULT_MODEL,
   FREEBUFF_CHAT_FLOOR,
@@ -248,9 +249,8 @@ test("dispatchComplete refuses web-bridge without fetch", async () => {
 });
 
 test("settings picker lists web-bridge and i18n names the bridge", () => {
-  const settings = readFileSync(
+  const settings = readPageBundle(
     fileURLToPath(new URL("../src/public/settings.html", import.meta.url)),
-    "utf8",
   );
   const i18n = readFileSync(
     fileURLToPath(new URL("../src/public/i18n.js", import.meta.url)),

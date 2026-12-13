@@ -16,6 +16,7 @@ import {
   setReasoningCatalogForTests,
 } from "../src/reasoning-catalog.ts";
 import { publicModels, writeModelsFile } from "../src/llm.ts";
+import { readCssBundle, readPageBundle } from "./public-source.ts";
 
 const CHAT_HTML = fileURLToPath(
   new URL("../src/public/chat.html", import.meta.url),
@@ -467,9 +468,9 @@ test("manual efforts fill a catalog miss; catalog list still wins", () => {
 });
 
 test("chat and settings pickers fill efforts from the model, not four hardcoded options", () => {
-  const chat = readFileSync(CHAT_HTML, "utf8");
-  const css = readFileSync(CHAT_CSS, "utf8");
-  const settings = readFileSync(SETTINGS_HTML, "utf8");
+  const chat = readPageBundle(CHAT_HTML);
+  const css = readCssBundle(CHAT_CSS);
+  const settings = readPageBundle(SETTINGS_HTML);
   assert.match(chat, /function effortChoices/);
   assert.match(chat, /supportedEfforts/);
   assert.match(chat, /activeReasoningSpec/);
@@ -490,9 +491,9 @@ test("chat and settings pickers fill efforts from the model, not four hardcoded 
   assert.match(settings, /data-f="efforts"/);
   assert.match(settings, /settings.effortsPlaceholder/);
   assert.match(settings, /settings.effortsHint/);
-  assert.match(settings, /style\.css\?v=aux/);
+  assert.match(settings, /style\.css\?v=motion-more/);
   assert.doesNotMatch(settings, /<option value="minimal">Minimal<\/option>/);
-  const settingsCss = readFileSync(SETTINGS_CSS, "utf8");
+  const settingsCss = readCssBundle(SETTINGS_CSS);
   assert.match(
     settingsCss,
     /\.model-row \{[\s\S]*?border:\s*1px solid var\(--signal\)/,

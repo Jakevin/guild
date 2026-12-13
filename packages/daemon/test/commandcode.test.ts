@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { readPageBundle } from "./public-source.ts";
 import {
   COMMANDCODE_API_BASE,
   COMMANDCODE_DEFAULT_MODEL,
@@ -315,9 +316,8 @@ test("shownIds in models.json filters the hall picker; missing shown keeps the f
 });
 
 test("settings hall copy: Command Code card, Connect, not a Freebuff web-bridge", () => {
-  const settings = readFileSync(
+  const settings = readPageBundle(
     fileURLToPath(new URL("../src/public/settings.html", import.meta.url)),
-    "utf8",
   );
   assert.match(settings, /kind === "commandcode"/);
   assert.match(settings, /data-cc-login/);

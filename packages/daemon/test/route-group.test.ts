@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ModelsFile } from "@guild/protocol";
+import { readPageBundle } from "./public-source.ts";
 import { llmComplete, mergeModelsFile, publicModels, readModelsFile } from "../src/llm.ts";
 import {
   GROUP_PROVIDER_ID,
@@ -198,9 +199,8 @@ describe("routing groups", { concurrency: 1 }, () => {
   });
 
   test("settings edits groups and spare keys", () => {
-    const settings = readFileSync(
+    const settings = readPageBundle(
       fileURLToPath(new URL("../src/public/settings.html", import.meta.url)),
-      "utf8",
     );
     assert.match(settings, /function renderGroups/);
     assert.match(settings, /function showToast/);

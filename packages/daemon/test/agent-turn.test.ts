@@ -8,6 +8,7 @@ import { chatReply } from "../src/generate.ts";
 import { toLiveTurn } from "../src/handlers.ts";
 import { writeModelsFile } from "../src/llm.ts";
 import { closeServer, listen as listenApp } from "./app.ts";
+import { readPageBundle } from "./public-source.ts";
 
 const CHAT_HTML = fileURLToPath(
   new URL("../src/public/chat.html", import.meta.url),
@@ -92,7 +93,7 @@ test("DM POST uses the same no-model turn for every seeded bot", async () => {
 });
 
 test("chat page can render Think Skill Bash and Deep diving", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   const css = readFileSync(
     new URL("../src/public/chat.css", import.meta.url),
     "utf8",

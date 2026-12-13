@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { closeServer, listen as listenApp } from "./app.ts";
+import { readPageBundle } from "./public-source.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -246,8 +247,7 @@ test("a pipe line is not a table without a separator", () => {
 });
 
 test("chat page loads the shipped markdown renderer", async () => {
-  const { readFileSync } = await import("node:fs");
-  const home = readFileSync(CHAT_HTML, "utf8");
+  const home = readPageBundle(CHAT_HTML);
   assert.match(home, /src="\/md\.js(\?v=[^"]+)?"/);
   assert.match(home, /assistant-text md/);
   assert.match(home, /data-fence-copy/);

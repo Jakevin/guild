@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { chatTurnForBot, chatTurnSystem } from "../src/handlers.ts";
 import { writeModelsFile } from "../src/llm.ts";
 import { closeServer, listen as listenApp } from "./app.ts";
+import { readPageBundle } from "./public-source.ts";
 import { GuildStore } from "../src/store.ts";
 
 const CHAT_HTML = fileURLToPath(
@@ -241,7 +242,7 @@ test("@handle in a channel replies only from that bot", async () => {
 });
 
 test("chat page has a Channel.md editor for channels", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   assert.doesNotMatch(html, /channel-md-btn/);
   assert.match(html, /id="head-av"/);
   assert.match(html, /id="head-id"/);

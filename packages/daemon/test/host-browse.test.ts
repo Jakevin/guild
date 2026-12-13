@@ -17,6 +17,7 @@ import {
 import { StoreError } from "../src/store.ts";
 import { defaultWorkspace } from "../src/harness.ts";
 import { closeServer, listen as listenApp } from "./app.ts";
+import { readPageBundle } from "./public-source.ts";
 
 const CHAT_HTML = fileURLToPath(
   new URL("../src/public/chat.html", import.meta.url),
@@ -115,7 +116,7 @@ test("GET /host/read from a foreign Origin is refused", async () => {
 });
 
 test("chat plus menu can attach files skills git rules schedule and commands", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   assert.match(html, /attach-pop/);
   assert.match(html, /data-attach="upload"/);
   assert.match(html, /data-attach="files"/);

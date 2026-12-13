@@ -14,6 +14,7 @@ import {
 } from "../src/handlers.ts";
 import { CHANNEL_ROSTER_CAP, GuildStore } from "../src/store.ts";
 import { closeServer, listen as listenApp } from "./app.ts";
+import { readPageBundle } from "./public-source.ts";
 import {
   summonedHandles,
   mentionedHandles,
@@ -351,13 +352,13 @@ test("article @handles do not dispatch every named bot", async () => {
 });
 
 test("empty hall without a model points at settings", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   assert.match(html, /href="\/settings"/);
   assert.match(html, /window.location.href = "\/settings"/);
 });
 
 test("chat composer lists @ mentions including outsiders", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   assert.match(html, new RegExp(`CHANNEL_ROSTER_CAP = ${CHANNEL_ROSTER_CAP}`));
   assert.match(html, /mention-pop/);
   assert.match(html, /t\("mention.channel"\)/);
@@ -439,7 +440,7 @@ test("quest 派工 list appends mentions, drops a finished seat, and the next ba
 });
 
 test("thread has a jump-to-latest button when scrolled up", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   const css = readFileSync(CHAT_CSS, "utf8");
   const i18n = readFileSync(
     fileURLToPath(new URL("../src/public/i18n.js", import.meta.url)),
@@ -458,7 +459,7 @@ test("thread has a jump-to-latest button when scrolled up", () => {
 });
 
 test("thread prompt rail jumps to a user message", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   const css = readFileSync(CHAT_CSS, "utf8");
   const i18n = readFileSync(
     fileURLToPath(new URL("../src/public/i18n.js", import.meta.url)),
@@ -488,7 +489,7 @@ test("thread prompt rail jumps to a user message", () => {
 });
 
 test("live poll merges finished replies while hops are still running", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   assert.match(html, /loadMessages\(\{ resume: false, merge: true \}\)/);
   assert.match(html, /opts && opts.merge/);
   assert.match(html, /name === "handoff"/);
@@ -504,7 +505,7 @@ test("live poll merges finished replies while hops are still running", () => {
 });
 
 test("cron sheet this-run log shows bot replies only", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   assert.match(html, /function cronBotHtml/);
   assert.match(html, /msg\.author !== "you"/);
   assert.match(html, /replies\.map\(cronBotHtml\)/);
@@ -515,7 +516,7 @@ test("cron sheet this-run log shows bot replies only", () => {
 });
 
 test("queue chip names the bot who will receive it", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   const css = readFileSync(CHAT_CSS, "utf8");
   const i18n = readFileSync(
     fileURLToPath(new URL("../src/public/i18n.js", import.meta.url)),
@@ -539,7 +540,7 @@ test("queue chip names the bot who will receive it", () => {
 });
 
 test("retry keeps optimistic live while POST is in flight", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   assert.match(
     html,
     /if \(!lives\.length\) \{\s*if \(state\.posting\) return;/,
@@ -564,7 +565,7 @@ test("retry keeps optimistic live while POST is in flight", () => {
 });
 
 test("chat composer / picker lists guild and host skills and subagents", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   const css = readFileSync(CHAT_CSS, "utf8");
   assert.match(html, /function slashAt/);
   assert.match(html, /function slashChoices/);
@@ -580,7 +581,7 @@ test("chat composer / picker lists guild and host skills and subagents", () => {
 });
 
 test("composer ingests dropped files and pasted clipboard images", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   const css = readFileSync(CHAT_CSS, "utf8");
   assert.match(html, /function ingestFiles/);
   assert.match(html, /function filesFromClipboard/);
@@ -591,7 +592,7 @@ test("composer ingests dropped files and pasted clipboard images", () => {
 });
 
 test("composer and thread hover a small image preview", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   const css = readFileSync(CHAT_CSS, "utf8");
   assert.match(html, /id="img-preview"/);
   assert.match(html, /function imagePreviewUrl/);
@@ -608,7 +609,7 @@ test("composer and thread hover a small image preview", () => {
 });
 
 test("chat page bubbles bot text and has a reply composer", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   const css = readFileSync(CHAT_CSS, "utf8");
   assert.match(html, /composer-reply/);
   assert.match(html, /t\("replying"\)/);

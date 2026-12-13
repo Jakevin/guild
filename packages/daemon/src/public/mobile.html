@@ -12,6 +12,9 @@
     <link rel="stylesheet" href="/mobile.css?v=motion-more" />
     <script src="/i18n.js?v=bot-del"></script>
     <script src="/md.js?v=file-chip"></script>
+    <script src="/shared/format.js"></script>
+    <script src="/shared/mention.js"></script>
+    <script src="/shared/live.js"></script>
   </head>
   <body class="m-away" data-i18n-page="mobile">
     <section class="screen" id="screen-list">
@@ -46,7 +49,7 @@
           <div class="mention-pop" id="mention-pop" hidden>
             <div id="mention-results"></div>
           </div>
-          <textarea id="draft" rows="1" placeholder="Ask anything" data-i18n-placeholder="askAnything"></textarea>
+          <textarea id="draft" rows="1" placeholder="輸入訊息…" data-i18n-placeholder="askAnything"></textarea>
           <div class="composer-steer" id="composer-steer" hidden></div>
           <div class="composer-actions">
             <button type="submit" class="send" id="send" data-i18n="send">送出</button>
@@ -66,14 +69,19 @@
     </div>
     <script>
       (function () {
-        const COLORS = ["#7c6af7", "#5b8def", "#2ea887", "#e07a3d", "#d4537e"];
-        const SEAT_HUE = {
-          infra: "#5b8def",
-          pm: "#2ea887",
-          rd: "#e07a3d",
-          design: "#7c6af7",
-          marketing: "#d4537e",
-        };
+        const {
+          COLORS,
+          SEAT_HUE,
+          hue,
+          escapeHtml,
+          initials,
+          portraitUrl,
+          avatarFace,
+          visibleAssistantText,
+          mentionScanText,
+          deferredHandles,
+          liveTurnsFrom,
+        } = window.GuildShared;
         const state = {
           channels: [],
           bots: [],
@@ -88,49 +96,6 @@
           pollTimer: 0,
         };
 
-        function hue(key) {
-          const seat = SEAT_HUE[String(key).toLowerCase()];
-          if (seat) return seat;
-          let n = 0;
-          for (const ch of String(key)) n = (n + ch.charCodeAt(0) * 17) % COLORS.length;
-          return COLORS[n];
-        }
-        function escapeHtml(value) {
-          return String(value)
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;")
-            .replace(/"/g, "&quot;")
-            .replace(/'/g, "&#39;");
-        }
-        function initials(name) {
-          const parts = String(name)
-            .replace(/[^\p{L}\p{N} ]/gu, " ")
-            .trim()
-            .split(/\s+/);
-          if (parts[0] && /[A-Za-z]/.test(parts[0][0])) {
-            const letters = parts.slice(0, 2).map((part) => part[0]).filter(Boolean);
-            if (
-              letters.length === 2 &&
-              /[A-Za-z]/.test(letters[0]) &&
-              /[A-Za-z]/.test(letters[1])
-            ) {
-              return letters.join("").toUpperCase();
-            }
-            return letters[0].toUpperCase();
-          }
-          const glyph = Array.from(String(name).replace(/\s+/g, ""))[0] || "?";
-          return glyph;
-        }
-        function portraitUrl(bot) {
-          const url = bot && typeof bot.portrait === "string" ? bot.portrait.trim() : "";
-          return url.indexOf("/generated/") === 0 ? url : "";
-        }
-        function avatarFace(bot) {
-          const src = portraitUrl(bot);
-          if (src) return '<img alt="" src="' + escapeHtml(src) + '">';
-          return escapeHtml(initials((bot && (bot.name || bot.handle)) || "?"));
-        }
         function botById(id) {
           return (state.bots || []).find((bot) => bot.id === id);
         }
@@ -242,139 +207,28 @@
           }, (opts && opts.ms) || 1800);
         }
         function relTime(iso) {
-          if (!iso) return t("noActivity");
-          const at = Date.parse(iso);
-          if (!Number.isFinite(at)) return t("noActivity");
-          const d = Date.now() - at;
-          if (d < 45000) return t("justNow");
-          if (d < 3600000) {
-            return t("minutesAgo", { n: Math.max(1, Math.floor(d / 60000)) });
-          }
-          const when = new Date(at);
-          return (
-            String(when.getMonth() + 1).padStart(2, "0") +
-            "/" +
-            String(when.getDate()).padStart(2, "0")
-          );
+          return window.GuildShared.relTime(iso, t);
         }
         function previewLine(text) {
-          return String(text || "")
-            .replace(/```[\s\S]*?```/g, " ")
-            .replace(/[*_`#]+/g, "")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 88);
+          return window.GuildShared.previewLine(text, {
+            stripMarkdown: true,
+            limit: 88,
+          });
         }
         function roomLiveRows(kind, id) {
-          return (state.serverLive || []).filter(
-            (row) => row.kind === kind && row.id === id,
-          );
-        }
-        function liveTurnsFrom(body) {
-          const rows =
-            Array.isArray(body && body.bots) && body.bots.length
-              ? body.bots
-              : body && body.botId
-                ? [body]
-                : [];
-          return rows
-            .filter((row) => row && row.botId)
-            .map((row) => ({
-              botId: row.botId,
-              thinking: row.thinking || "",
-              steps: Array.isArray(row.steps) ? row.steps.slice(-5) : [],
-              startedAt: row.startedAt || "",
-              paused: Boolean(row.paused),
-              grant: row.grant === "computer" ? "computer" : "",
-              messageId: row.messageId ? String(row.messageId) : "",
-              draft: row.draft ? String(row.draft) : "",
-            }));
+          return window.GuildShared.roomLiveRows(state.serverLive, kind, id);
         }
         function isBusy() {
           return state.posting || (state.lives || []).length > 0;
         }
-        function mentionScanText(text) {
-          return String(text || "")
-            .replace(/```[\s\S]*?```/g, " ")
-            .replace(/`[^`]*`/g, " ");
-        }
-        function deferredHandles(text) {
-          const raw = String(text || "");
-          const out = [];
-          const add = (name) => {
-            const key = String(name || "").toLowerCase();
-            if (key && out.indexOf(key) < 0) out.push(key);
-          };
-          const scan = raw.replace(/```[\s\S]*?```/g, " ");
-          const cue =
-            /(?:完成後|通過後|最後(?:才|由)?|才需要|才叫|才交)[^@\n]{0,24}@([A-Za-z0-9_-]+)/gi;
-          const bare =
-            /(?:完成後|才需要|才叫)\s*(?:call|ask|由)\s*`?@?([A-Za-z0-9_-]+)`?/gi;
-          let row;
-          while ((row = cue.exec(scan))) add(row[1]);
-          while ((row = bare.exec(scan))) add(row[1]);
-          const later =
-            /^[ \t]*(?:\d+[.)、]\s*|[-*•]\s+)(?:通過後|最後|然後|之後|完成後)\s*`?@([A-Za-z0-9_-]+)`?/i;
-          const lines = raw.split(/\r?\n/);
-          for (let i = 0; i < lines.length; i++) {
-            const hit = lines[i].match(later);
-            if (hit) add(hit[1]);
-          }
-          return out;
-        }
         function summonedBotIds(text) {
-          const raw = String(text || "");
-          const deferred = {};
-          deferredHandles(raw).forEach((handle) => {
-            deferred[handle] = true;
-          });
-          const members = new Set(
+          const scope =
             state.kind === "channel"
-              ? ((currentChannel() && currentChannel().memberIds) || [])
+              ? (currentChannel() && currentChannel().memberIds) || []
               : state.kind === "dm"
                 ? [state.id]
-                : [],
-          );
-          const known = new Map(
-            (state.bots || [])
-              .filter((bot) => !members.size || members.has(bot.id))
-              .map((bot) => [
-                String(bot.handle).toLowerCase(),
-                bot.id,
-              ]),
-          );
-          const out = [];
-          const push = (id, handle) => {
-            if (id && !deferred[handle] && out.indexOf(id) < 0) out.push(id);
-          };
-          let fence = false;
-          const lines = raw.split(/\r?\n/);
-          const lead = /^[ \t]*((?:@[A-Za-z0-9_-]+[\s,、]*)+)/;
-          for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-            const trimmed = line.trim();
-            if (trimmed.indexOf("```") === 0) {
-              fence = !fence;
-              continue;
-            }
-            if (fence) continue;
-            const m = line.match(lead);
-            if (!m) continue;
-            const names = m[1].match(/@([A-Za-z0-9_-]+)/g) || [];
-            for (let n = 0; n < names.length; n++) {
-              const handle = names[n].slice(1).toLowerCase();
-              push(known.get(handle), handle);
-            }
-          }
-          if (out.length) return out;
-          const scan = mentionScanText(raw);
-          const re = /(?:^|\s)@([A-Za-z0-9_-]+)\b/g;
-          let row;
-          while ((row = re.exec(scan))) {
-            const handle = String(row[1]).toLowerCase();
-            push(known.get(handle), handle);
-          }
-          return out;
+                : [];
+          return window.GuildShared.summonedBotIds(text, state.bots, scope);
         }
         function lastBotAuthor() {
           const msgs = state.messages || [];
@@ -395,13 +249,6 @@
           if (ids.length) return ids;
           const last = lastBotAuthor();
           return last ? [last] : [];
-        }
-        function visibleAssistantText(text) {
-          return String(text || "")
-            .replace(/<skill_content\b[\s\S]*?<\/skill_content>/gi, "")
-            .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
-            .replace(/<available_skills>[\s\S]*?<\/available_skills>/gi, "")
-            .trim();
         }
         function formatBody(text) {
           const cleaned = visibleAssistantText(text);
@@ -669,6 +516,9 @@
           const live = opts.busy
             ? '<span class="live-dot">' + escapeHtml(t("busy")) + "</span>"
             : "";
+          const time = opts.when
+            ? '<time class="nav-time">' + escapeHtml(opts.when) + "</time>"
+            : "";
           return (
             '<li><a class="' +
             (opts.branch ? "branch" : "") +
@@ -676,10 +526,12 @@
             escapeHtml(opts.href) +
             '">' +
             opts.av +
-            '<span class="nav-copy"><strong>' +
+            '<span class="nav-copy"><span class="nav-top"><strong>' +
             escapeHtml(opts.name) +
             live +
-            "</strong><em>" +
+            "</strong>" +
+            time +
+            "</span><em>" +
             escapeHtml(opts.preview || t("noActivity")) +
             "</em></span></a></li>"
           );
@@ -695,14 +547,14 @@
             if (seen.has(ch.id)) return;
             seen.add(ch.id);
             const last = ch.lastMessage;
+            const when = relTime(last ? last.createdAt : ch.updatedAt);
             rows.push(
               navRow({
                 href: "#c/" + encodeURIComponent(ch.id),
                 branch: depth > 0,
                 name: (depth ? "↳ " : "#") + ch.name,
-                preview: last
-                  ? previewLine(last.body) + " · " + relTime(last.createdAt)
-                  : relTime(ch.updatedAt),
+                when,
+                preview: last ? previewLine(last.body) : t("noActivity"),
                 busy: roomLiveRows("channel", ch.id).length > 0,
                 av: '<span class="avatar">#</span>',
               }),
@@ -725,7 +577,10 @@
               ? navRow({
                   href: "#d/" + encodeURIComponent(mainBot.id),
                   name: "★ " + mainBot.name,
-                  preview: "@" + mainBot.handle,
+                  when: mainBot.lastMessage ? relTime(mainBot.lastMessage.createdAt) : "",
+                  preview: mainBot.lastMessage
+                    ? previewLine(mainBot.lastMessage.body)
+                    : "@" + mainBot.handle,
                   busy: roomLiveRows("dm", mainBot.id).length > 0,
                   av:
                     '<span class="avatar" style="background:' +
@@ -743,9 +598,8 @@
               return navRow({
                 href: "#d/" + encodeURIComponent(bot.id),
                 name: bot.name,
-                preview: last
-                  ? previewLine(last.body) + " · " + relTime(last.createdAt)
-                  : "@" + bot.handle,
+                when: last ? relTime(last.createdAt) : "",
+                preview: last ? previewLine(last.body) : "@" + bot.handle,
                 busy:
                   roomLiveRows("dm", bot.id).length > 0 ||
                   roomLiveRows("dm", "bare-" + bot.id).length > 0,

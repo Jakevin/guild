@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readPageBundle } from "./public-source.ts";
 import { test } from "node:test";
 import {
   ANTIGRAVITY_PICKER_ID,
@@ -211,9 +212,8 @@ test("Antigravity does not borrow models.dev effort lists", () => {
 });
 
 test("settings card syncs Antigravity from agy models", () => {
-  const settings = readFileSync(
+  const settings = readPageBundle(
     fileURLToPath(new URL("../src/public/settings.html", import.meta.url)),
-    "utf8",
   );
   const i18n = readFileSync(
     fileURLToPath(new URL("../src/public/i18n.js", import.meta.url)),

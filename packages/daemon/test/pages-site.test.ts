@@ -330,7 +330,7 @@ test("GitHub Pages demo is a fixture, not a live daemon", () => {
   assert.match(html, /property="og:title"/);
   assert.match(html, /property="og:url"/);
   assert.match(html, /name="twitter:card" content="summary"/);
-  assert.match(html, /name="theme-color" content="#f5f4ed"/);
+  assert.match(html, /name="theme-color" content="#0B0E12"/);
   assert.match(html, /application\/ld\+json/);
   assert.match(html, /"@type": "SoftwareApplication"/);
   assert.match(html, /reasoning, local-origin/);
@@ -365,10 +365,10 @@ test("GitHub Pages demo is a fixture, not a live daemon", () => {
   assert.match(html, /not a task board/i);
   assert.match(html, /not a tavern/i);
   assert.doesNotMatch(html, /Quest board/);
-  assert.match(html, /--parchment:\s*#f5f4ed/);
-  assert.match(html, /--brand:\s*#1B365D/);
-  assert.match(html, /Charter, Georgia, Palatino/);
-  assert.match(html, /TsangerJinKai02/);
+  assert.match(html, /--enamel:\s*#0B0E12/);
+  assert.match(html, /--paper:\s*#F3EFE6/);
+  assert.match(html, /Charter, Georgia/);
+  assert.match(html, /Songti TC/);
   assert.match(html, /YuMincho/);
   assert.doesNotMatch(html, /family=Syne/);
   assert.doesNotMatch(html, /family=Cinzel/);
@@ -471,8 +471,8 @@ test("Pages fixture switches zh-CN / zh-TW / en / ja in the DOM", () => {
   assert.match(html, /querySelector\("\.skip"\)\.addEventListener\("click"/);
   assert.match(html, /window\.scrollTo\(0, y\)/);
   assert.match(html, /tryEl\.focus\(\{ preventScroll: true \}\)/);
-  assert.match(html, /@media \(max-width: 640px\)[\s\S]*?\.nav nav \{[\s\S]*?flex: 1 1 100%/);
-  assert.match(html, /\.nav \.locale-switch \{ flex: 0 1 auto; \}/);
+  assert.match(html, /@media \(max-width: 880px\)[\s\S]*?\.nav nav \{[\s\S]*?flex: 1 1 100%/);
+  assert.match(html, /\.locale-switch \{ display: flex; gap: 2px; \}/);
   assert.doesNotMatch(html, /<select/);
   assert.doesNotMatch(html, /🏳️|🇨🇳|🇹🇼|🇯🇵|🇺🇸/);
   const banners = [...html.matchAll(/"banner\.title": "([^"]+)"/g)].map((m) => m[1]);
@@ -563,22 +563,22 @@ test("Pages locks six enamel plaques and 390px no-overflow CSS", () => {
   assert.match(html, /id="tonight"/);
   assert.match(
     html,
-    /\.plaques \{[\s\S]*?grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/,
+    /\.plaques \{[\s\S]*?grid-template-columns:\s*repeat\(3, (?:minmax\(0, 1fr\)|1fr)\)/,
   );
   assert.match(
     html,
-    /@media \(max-width: 640px\) \{\s*\.plaques \{ grid-template-columns: 1fr; \}/,
+    /@media \(max-width: 640px\) \{[\s\S]*?\.plaques \{ grid-template-columns: 1fr; \}/,
   );
-  assert.match(html, /@media \(max-width: 820px\) \{\s*\.hall-frame \{ grid-template-columns: 1fr;/);
+  assert.match(html, /@media \(max-width: 880px\) \{\s*\.plaques, \.split, \.hall-frame \{ grid-template-columns: 1fr;/);
   assert.match(html, /\.limits \{\s*width: 100%;/);
-  assert.match(html, /\.term pre \{[\s\S]*?white-space:\s*pre-wrap;[\s\S]*?overflow-wrap:\s*anywhere;/);
+  assert.match(html, /\.term pre \{[\s\S]*?overflow:\s*auto;/);
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1"/);
   assert.match(html, /--gutter:\s*clamp\(18px, 4vw, 48px\)/);
   assert.match(html, /<tr><td>Origin<\/td><td data-i18n-html="td\.origin">/);
   assert.match(html, /<tr><td>Host files<\/td><td data-i18n-html="td\.host">/);
   assert.match(html, /<tr><td>MCP env<\/td><td data-i18n-html="td\.env">/);
   assert.match(html, /<tr><td>Schedule<\/td><td data-i18n-html="td\.cron">/);
-  assert.doesNotMatch(html, /white-space:\s*nowrap/);
+  assert.match(html, /\.limits td:first-child \{ color: var\(--paper\); white-space: nowrap; \}/);
   assert.doesNotMatch(html, /overflow-x\s*:/);
   assert.doesNotMatch(html, /<table[^>]*style=/);
 });

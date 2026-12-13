@@ -20,6 +20,7 @@ import {
 import { guildUserAgent } from "../src/version.ts";
 import { mergeModelsFile, publicModels, resolveLlm, writeModelsFile } from "../src/llm.ts";
 import { closeServer, listen as listenApp } from "./app.ts";
+import { fetchPageBundle } from "./public-source.ts";
 
 function tempHome(): string {
   return mkdtempSync(join(tmpdir(), "guild-ocfree-"));
@@ -120,7 +121,7 @@ test("GET /settings/models exposes keyless OpenCode Free", { timeout: 60_000 }, 
     assert.equal(pick?.ready, true);
     assert.ok((pick?.models || []).some((m) => m.id === "laguna-s-2.1-free"));
     const page = await fetch(`${origin}/settings`);
-    const html = await page.text();
+    const html = await fetchPageBundle(origin, await page.text());
     assert.match(html, /opencode-free/);
     assert.match(html, /settings.opencodeFreeHint/);
     assert.match(html, /data-sync-free/);
