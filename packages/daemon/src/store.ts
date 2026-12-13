@@ -1,16 +1,6 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import type { TrajectoryDraft, TrajectoryEvent } from "./trajectory.ts";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { closeGuildDb, openGuildDb, type CronJobRow, type CronRunRow, type GuildDb } from "./db.ts";
 import type {
   Bot,
   ChatAttachment,
@@ -25,151 +15,93 @@ import type {
 import { DEFAULT_BOTS } from "./catalog/default-bots.ts";
 import { CATALOG_SKILLS } from "./catalog/skills.ts";
 import { CATALOG_SUBAGENTS } from "./catalog/subagents.ts";
-import { parseAgentFile } from "./agent-file.ts";
-import { parseUsageAnchor, type UsageAnchor } from "./usage-anchor.ts";
-import { abortComputerGrant } from "./computer-grant.ts";
 import {
-  listMemoryLog,
-  restoreMemoryFile,
-  snapshotMemoryFile,
-  type MemoryLogEntry,
-} from "./memory-log.ts";
+  closeGuildDb,
+  openGuildDb,
+  type CronJobRow,
+  type CronRunRow,
+  type GuildDb,
+} from "./db.ts";
+import { StoreError } from "./errors.ts";
+import type { GuildIndexNote } from "./guild-index.ts";
+import type { MemoryLogEntry } from "./memory-log.ts";
 import {
   dismissAssign,
   mergeAssign,
-  mentionedHandles,
   parseMentionIds,
   promoteAssign,
   sanitizeMentionIds,
   sanitizeWaves,
   withoutDeferredIds,
 } from "./mention.ts";
+import { GuildIndexStore } from "./store/guild-index-store.ts";
 import {
-  dropHandle,
-  dropRoom,
-  followUpRoom,
-  formatGuildIndex,
-  recordNote,
-  renameChannelLabel,
-  renameHandle,
-  reportNote,
-  type GuildIndexNote,
-} from "./guild-index.ts";
+  BARE_DM_PREFIX,
+  BRANCH_CONTEXT_CAP,
+  BRANCH_DEPTH_CAP,
+  CHANNEL_ROSTER_CAP,
+  GENERAL_CHANNEL_ID,
+  MAIN_BOT_META,
+  bareDmRoomId,
+  clipBranchName,
+  clipNavPreview,
+  cloneBranchMessages,
+  defaultDataDir,
+  isBareDmId,
+  isFailedAssistantReply,
+  isGeneralChannel,
+  normalizePortrait,
+  slugify,
+  uniqueChannelName,
+  uniqueSlug,
+} from "./store/helpers.ts";
+import { LibraryFileStore } from "./store/library-files.ts";
+import {
+  LiveTurnRegistry,
+  type LiveStep,
+  type LiveTrace,
+  type LiveTurn,
+} from "./store/live-turns.ts";
+import type { TrajectoryDraft, TrajectoryEvent } from "./trajectory.ts";
+import { parseUsageAnchor, type UsageAnchor } from "./usage-anchor.ts";
 
-const MARKDOWN: Record<LibraryKind, string> = {
-  souls: "SOUL.md",
-  agents: "AGENTS.md",
-  skills: "SKILL.md",
-  positions: "POSITION.md",
-  subagents: "SUBAGENT.toml",
-};
-
-const GENERAL_CHANNEL_ID = "channel-general";
-const MAIN_BOT_META = "mainBotId";
-const GUILD_INDEX_META = "guildIndex";
-const NAV_PREVIEW_CAP = 120;
-/** Incognito whisper. kind stays dm — SCHEMA_VERSION 2 additive. */
-export const BARE_DM_PREFIX = "bare-";
-
-export function isBareDmId(id: string): boolean {
-  return String(id || "").startsWith(BARE_DM_PREFIX);
-}
-
-export function bareDmRoomId(botId: string): string {
-  return `${BARE_DM_PREFIX}${botId}`;
-}
-/** Project channels (not #general). Reuse seats first; human adds specialists. */
-export const CHANNEL_ROSTER_CAP = 6;
-/** Parent → child → grandchild. Deeper than this hides in the sidebar. */
-export const BRANCH_DEPTH_CAP = 3;
-/** Messages copied from the parent, ending at the branched row. */
-export const BRANCH_CONTEXT_CAP = 20;
-
-export function isGeneralChannel(room: { id: string; name: string }): boolean {
-  return room.id === GENERAL_CHANNEL_ID || room.name === "general";
-}
-
-export function clipNavPreview(body: string): string {
-  return String(body || "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, NAV_PREVIEW_CAP);
-}
-
-/** Transport / login failures that should not stay in the thread once a new turn starts. */
-export function isFailedAssistantReply(body: string): boolean {
-  const text = String(body || "").trim();
-  if (!text) return false;
-  if (
-    /^(connection error\.?|failed to fetch|load failed|networkerror\b.*)$/i.test(
-      text,
-    )
-  ) {
-    return true;
-  }
-  return /登入已失效|模型請求失敗|模型請求逾時|不是訂閱失效|這個 GitHub Copilot 帳號不支援|unauthorized|not logged in|econnrefused|econnreset|login failed/i.test(
-    text.slice(0, 400),
-  );
-}
-
-export function defaultDataDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env.GUILD_HOME ?? join(homedir(), ".guild");
-}
-
-export type LiveStep = {
-  name: string;
-  detail: string;
-  running?: boolean;
-};
-
-export type LiveTrace = {
-  name: string;
-  args?: Record<string, unknown>;
-  text?: string;
-  isError?: boolean;
-  running?: boolean;
-};
-
-export type LiveTurn = {
-  botId: string;
-  thinking: string;
-  steps: LiveStep[];
-  startedAt?: string;
-  /** Full-ish tool history for Trajectory. Stripped from GET /live. */
-  traces?: LiveTrace[];
-  /** Seat assignment text, kept so Continue can resume after Pause. */
-  asked?: string;
-  paused?: boolean;
-  /** User message that started this turn. Shown on the live Deep diving row. */
-  messageId?: string;
-  /** 1:1 交辦 room when this live turn is a bot→bot hop. */
-  peerId?: string;
-  /** Mid-turn recap shown as a bubble while tools still run. */
-  draft?: string;
-  /** Waiting for the human to allow computer use. */
-  grant?: "computer";
+export {
+  BARE_DM_PREFIX,
+  BRANCH_CONTEXT_CAP,
+  BRANCH_DEPTH_CAP,
+  CHANNEL_ROSTER_CAP,
+  StoreError,
+  bareDmRoomId,
+  clipNavPreview,
+  defaultDataDir,
+  isBareDmId,
+  isFailedAssistantReply,
+  isGeneralChannel,
+  slugify,
+  type LiveStep,
+  type LiveTrace,
+  type LiveTurn,
 };
 
 export class GuildStore {
-  private readonly liveTurns = new Map<string, Map<string, LiveTurn>>();
-  private readonly pendingSteers = new Map<string, Map<string, string[]>>();
-  private readonly botAborts = new Map<string, Map<string, AbortController>>();
-  private readonly turnGroups = new Map<
-    AbortSignal,
-    { roomId: string; botIds: Set<string>; controller: AbortController }
-  >();
   private readonly db: GuildDb;
+  private readonly live: LiveTurnRegistry;
+  private readonly files: LibraryFileStore;
+  private readonly index: GuildIndexStore;
   private closed = false;
 
   constructor(readonly dataDir: string) {
-    mkdirSync(join(dataDir, "library", "souls"), { recursive: true });
-    mkdirSync(join(dataDir, "library", "agents"), { recursive: true });
-    mkdirSync(join(dataDir, "library", "skills"), { recursive: true });
-    mkdirSync(join(dataDir, "library", "positions"), { recursive: true });
-    mkdirSync(join(dataDir, "library", "subagents"), { recursive: true });
-    mkdirSync(join(dataDir, "bots"), { recursive: true });
-    mkdirSync(join(dataDir, "rooms"), { recursive: true });
     this.db = openGuildDb(dataDir);
+    this.live = new LiveTurnRegistry((roomId) => {
+      this.db.spillColdTrajectory(roomId);
+    });
+    this.files = new LibraryFileStore(dataDir, (id) => this.getRoom(id));
+    this.index = new GuildIndexStore(
+      this.db,
+      (id) => this.getRoom(id),
+      () => this.listBots(),
+      (id) => this.getBot(id),
+    );
     this.db.importLegacyFiles(dataDir);
     this.seedCatalog();
     this.seedDefaultBots();
@@ -195,7 +127,7 @@ export class GuildStore {
         featured: skill.featured,
         createdAt: "2026-01-01T00:00:00.000Z",
       };
-      this.writeLibraryItem("skills", item);
+      this.files.writeLibraryItem("skills", item);
     }
     for (const agent of CATALOG_SUBAGENTS) {
       const item: LibraryItem = {
@@ -209,7 +141,7 @@ export class GuildStore {
         featured: agent.featured,
         createdAt: "2026-01-01T00:00:00.000Z",
       };
-      this.writeLibraryItem("subagents", item);
+      this.files.writeLibraryItem("subagents", item);
     }
   }
 
@@ -220,13 +152,13 @@ export class GuildStore {
     const existingByHandle = new Map(
       this.listBots().map((bot) => [bot.handle, bot]),
     );
-    const retired = this.readRetired();
+    const retired = this.files.readRetired();
     for (const seed of DEFAULT_BOTS) {
       if (retired.has(seed.handle)) continue;
       const existing = existingByHandle.get(seed.handle);
       if (existing) {
         if (!existing.oneLiner) {
-          this.writeBot({ ...existing, oneLiner: seed.oneLiner });
+          this.files.writeBot({ ...existing, oneLiner: seed.oneLiner });
         }
         continue;
       }
@@ -234,7 +166,7 @@ export class GuildStore {
       const agentId = `agent-${seed.handle}`;
       const positionId = `position-${seed.handle}`;
       if (!this.getLibrary("souls", soulId)) {
-        this.writeLibraryItem("souls", {
+        this.files.writeLibraryItem("souls", {
           id: soulId,
           slug: `soul-${seed.handle}`,
           name: `${seed.name} · Soul`,
@@ -244,7 +176,7 @@ export class GuildStore {
         });
       }
       if (!this.getLibrary("agents", agentId)) {
-        this.writeLibraryItem("agents", {
+        this.files.writeLibraryItem("agents", {
           id: agentId,
           slug: `agent-${seed.handle}`,
           name: `${seed.name} · Agent`,
@@ -254,7 +186,7 @@ export class GuildStore {
         });
       }
       if (!this.getLibrary("positions", positionId)) {
-        this.writeLibraryItem("positions", {
+        this.files.writeLibraryItem("positions", {
           id: positionId,
           slug: `position-${seed.handle}`,
           name: seed.name,
@@ -280,29 +212,16 @@ export class GuildStore {
         oneLiner: seed.oneLiner,
         createdAt: "2026-01-01T00:00:00.000Z",
       };
-      const dir = join(this.dataDir, "bots", bot.id);
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "bot.json"), `${JSON.stringify(bot, null, 2)}\n`);
-      writeFileSync(
-        join(dir, "IDENTITY.md"),
-        `# ${bot.name}\n\nhandle: @${bot.handle}\n\n${seed.oneLiner}\n`,
-      );
+      this.files.writeBot(bot);
     }
   }
 
   listLibrary(kind: LibraryKind): LibraryItem[] {
-    const root = join(this.dataDir, "library", kind);
-    const ids = readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name);
-    return ids
-      .map((id) => this.readLibraryItem(kind, id))
-      .filter((item): item is LibraryItem => item !== null)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return this.files.listLibrary(kind);
   }
 
   getLibrary(kind: LibraryKind, id: string): LibraryItem | null {
-    return this.readLibraryItem(kind, id);
+    return this.files.getLibrary(kind, id);
   }
 
   createLibrary(
@@ -315,310 +234,75 @@ export class GuildStore {
       tags?: string[];
     },
   ): LibraryItem {
-    const name = input.name.trim();
-    if (!name) {
-      throw new StoreError(400, "name is required");
-    }
-    const id = randomUUID();
-    const slug = uniqueSlug(
-      input.slug?.trim() || slugify(name),
-      this.listLibrary(kind).map((item) => item.slug),
-    );
-    let description = input.description;
-    let displayName = name;
-    const body = input.body ?? "";
-    if (kind === "subagents" && !body.trim()) {
-      throw new StoreError(400, "subagent TOML is required");
-    }
-    if (kind === "subagents" && body.trim()) {
-      const parsed = parseAgentFile(body, slug);
-      if (!description) description = parsed.description;
-      if (parsed.name) displayName = parsed.name;
-    }
-    const item: LibraryItem = {
-      id,
-      slug,
-      name: displayName,
-      body,
-      description,
-      tags: input.tags,
-      source: "user",
-      createdAt: new Date().toISOString(),
-    };
-    this.writeLibraryItem(kind, item);
-    return item;
+    return this.files.createLibrary(kind, input);
   }
 
   setLiveTurn(roomId: string, turn: LiveTurn): void {
-    let room = this.liveTurns.get(roomId);
-    if (!room) {
-      room = new Map();
-      this.liveTurns.set(roomId, room);
-    }
-    room.set(turn.botId || "", turn);
+    this.live.setLiveTurn(roomId, turn);
   }
 
   clearLiveTurn(roomId: string): void {
-    this.liveTurns.delete(roomId);
-    this.pendingSteers.delete(roomId);
+    this.live.clearLiveTurn(roomId);
   }
 
   dropLiveBotTurn(roomId: string, botId: string): void {
-    const live = this.liveTurns.get(roomId);
-    if (!live) return;
-    live.delete(botId);
-    if (live.size === 0) this.liveTurns.delete(roomId);
-    const steers = this.pendingSteers.get(roomId);
-    steers?.delete(botId);
-    if (steers && steers.size === 0) this.pendingSteers.delete(roomId);
+    this.live.dropLiveBotTurn(roomId, botId);
   }
 
   getLiveTurn(roomId: string): LiveTurn | null {
-    const room = this.liveTurns.get(roomId);
-    if (!room || room.size === 0) return null;
-    return [...room.values()][room.size - 1] ?? null;
+    return this.live.getLiveTurn(roomId);
   }
 
   getLiveBotTurn(roomId: string, botId: string): LiveTurn | null {
-    return this.liveTurns.get(roomId)?.get(botId) ?? null;
+    return this.live.getLiveBotTurn(roomId, botId);
   }
 
   listLiveRoomTurns(roomId: string): LiveTurn[] {
-    return [...(this.liveTurns.get(roomId)?.values() ?? [])];
+    return this.live.listLiveRoomTurns(roomId);
   }
 
   listLiveTurns(): { roomId: string; turn: LiveTurn }[] {
-    const out: { roomId: string; turn: LiveTurn }[] = [];
-    for (const [roomId, room] of this.liveTurns) {
-      for (const turn of room.values()) out.push({ roomId, turn });
-    }
-    return out;
-  }
-
-  private bindBotAbort(
-    roomId: string,
-    botId: string,
-    controller: AbortController,
-  ): void {
-    let room = this.botAborts.get(roomId);
-    if (!room) {
-      room = new Map();
-      this.botAborts.set(roomId, room);
-    }
-    const prev = room.get(botId);
-    if (prev && prev !== controller && !prev.signal.aborted) prev.abort();
-    room.set(botId, controller);
+    return this.live.listLiveTurns();
   }
 
   beginTurn(roomId: string, botIds: string[] = [""]): AbortSignal {
-    const controller = new AbortController();
-    const ids = botIds.length ? botIds : [""];
-    this.turnGroups.set(controller.signal, {
-      roomId,
-      botIds: new Set(ids),
-      controller,
-    });
-    return controller.signal;
+    return this.live.beginTurn(roomId, botIds);
   }
 
-  /**
-   * Per-seat AbortController, child of the turn group. Pause/Stop one bot
-   * without taking the rest of the wave down.
-   */
   armBotTurn(roomId: string, botId: string, parent: AbortSignal): AbortSignal {
-    const controller = new AbortController();
-    const onParent = () => {
-      if (!controller.signal.aborted) controller.abort();
-    };
-    if (parent.aborted) onParent();
-    else parent.addEventListener("abort", onParent, { once: true });
-    this.bindBotAbort(roomId, botId, controller);
-    const group = this.turnGroups.get(parent);
-    if (group && group.roomId === roomId) group.botIds.add(botId);
-    return controller.signal;
+    return this.live.armBotTurn(roomId, botId, parent);
   }
 
   adoptTurn(roomId: string, botId: string, signal: AbortSignal): void {
-    const group = this.turnGroups.get(signal);
-    if (!group || group.roomId !== roomId) return;
-    group.botIds.add(botId);
-  }
-
-  private dropBotLive(roomId: string, botId: string): boolean {
-    const live = this.liveTurns.get(roomId);
-    const steers = this.pendingSteers.get(roomId);
-    const room = this.botAborts.get(roomId);
-    const hadLive = Boolean(live?.delete(botId));
-    steers?.delete(botId);
-    room?.delete(botId);
-    if (live && live.size === 0) this.liveTurns.delete(roomId);
-    if (steers && steers.size === 0) this.pendingSteers.delete(roomId);
-    if (room && room.size === 0) this.botAborts.delete(roomId);
-    for (const [sig, group] of this.turnGroups) {
-      if (group.roomId !== roomId || !group.botIds.has(botId)) continue;
-      group.botIds.delete(botId);
-      if (group.botIds.size === 0) this.turnGroups.delete(sig);
-    }
-    return hadLive;
+    this.live.adoptTurn(roomId, botId, signal);
   }
 
   abortTurn(roomId: string, botId?: string): boolean {
-    abortComputerGrant(roomId, botId);
-    if (botId) {
-      const controller = this.botAborts.get(roomId)?.get(botId);
-      const hadLive = this.dropBotLive(roomId, botId);
-      if (controller && !controller.signal.aborted) controller.abort();
-      this.spillTrajectoryIfIdle(roomId);
-      return hadLive || Boolean(controller);
-    }
-    const room = this.botAborts.get(roomId);
-    this.botAborts.delete(roomId);
-    this.liveTurns.delete(roomId);
-    this.pendingSteers.delete(roomId);
-    let aborted = false;
-    const seen = new Set<AbortController>();
-    for (const [sig, group] of [...this.turnGroups]) {
-      if (group.roomId !== roomId) continue;
-      this.turnGroups.delete(sig);
-      if (!group.controller.signal.aborted) {
-        group.controller.abort();
-        aborted = true;
-      }
-      seen.add(group.controller);
-    }
-    for (const controller of room?.values() ?? []) {
-      if (seen.has(controller)) continue;
-      seen.add(controller);
-      if (!controller.signal.aborted) {
-        controller.abort();
-        aborted = true;
-      }
-    }
-    this.spillTrajectoryIfIdle(roomId);
-    return aborted || Boolean(room);
+    return this.live.abortTurn(roomId, botId);
   }
 
   pauseTurn(roomId: string, botId?: string): boolean {
-    const ids = botId
-      ? [botId]
-      : [...(this.liveTurns.get(roomId)?.keys() ?? [])];
-    let any = false;
-    for (const id of ids) {
-      if (!id) continue;
-      const live = this.getLiveBotTurn(roomId, id);
-      if (!live) continue;
-      const traces = (live.traces || []).map((tr) =>
-        tr.running ? { ...tr, running: false, text: tr.text || "paused" } : tr,
-      );
-      const steps = (live.steps || []).map((step) =>
-        step.running ? { ...step, running: false } : step,
-      );
-      this.setLiveTurn(roomId, {
-        ...live,
-        traces,
-        steps,
-        paused: true,
-      });
-      const controller = this.botAborts.get(roomId)?.get(id);
-      this.botAborts.get(roomId)?.delete(id);
-      const room = this.botAborts.get(roomId);
-      if (room && room.size === 0) this.botAborts.delete(roomId);
-      if (controller && !controller.signal.aborted) controller.abort();
-      any = true;
-    }
-    return any;
+    return this.live.pauseTurn(roomId, botId);
   }
 
   endTurn(roomId: string, signal?: AbortSignal): void {
-    const group = signal ? this.turnGroups.get(signal) : undefined;
-    if (group && signal) {
-      this.turnGroups.delete(signal);
-      const room = this.botAborts.get(roomId);
-      const live = this.liveTurns.get(roomId);
-      const steers = this.pendingSteers.get(roomId);
-      for (const botId of group.botIds) {
-        if (live?.get(botId)?.paused) {
-          room?.delete(botId);
-          continue;
-        }
-        room?.delete(botId);
-        live?.delete(botId);
-        steers?.delete(botId);
-      }
-      if (room && room.size === 0) this.botAborts.delete(roomId);
-      if (live && live.size === 0) this.liveTurns.delete(roomId);
-      if (steers && steers.size === 0) this.pendingSteers.delete(roomId);
-      if (!group.controller.signal.aborted) group.controller.abort();
-    } else {
-      const live = this.liveTurns.get(roomId);
-      const kept = new Map<string, LiveTurn>();
-      for (const [id, turn] of live ?? []) {
-        if (turn.paused) kept.set(id, turn);
-      }
-      this.botAborts.delete(roomId);
-      if (kept.size) this.liveTurns.set(roomId, kept);
-      else this.clearLiveTurn(roomId);
-    }
-    this.spillTrajectoryIfIdle(roomId);
-  }
-
-  /** Warehouse overflow once, after every bot in the room has stopped. */
-  private spillTrajectoryIfIdle(roomId: string): void {
-    if (this.botAborts.get(roomId)?.size) return;
-    if (this.liveTurns.get(roomId)?.size) return;
-    this.db.spillColdTrajectory(roomId);
+    this.live.endTurn(roomId, signal);
   }
 
   pushSteer(roomId: string, text: string, botId?: string): void {
-    const body = text.trim();
-    if (!body) return;
-    let room = this.pendingSteers.get(roomId);
-    if (!room) {
-      room = new Map();
-      this.pendingSteers.set(roomId, room);
-    }
-    const ids = botId
-      ? [botId]
-      : this.listLiveRoomTurns(roomId).map((turn) => turn.botId).filter(Boolean);
-    const targets = ids.length ? ids : [""];
-    for (const id of targets) {
-      const list = room.get(id) ?? [];
-      list.push(body);
-      room.set(id, list);
-    }
+    this.live.pushSteer(roomId, text, botId);
   }
 
   drainSteers(roomId: string, botId?: string): string[] {
-    const room = this.pendingSteers.get(roomId);
-    if (!room) return [];
-    if (botId !== undefined) {
-      const list = room.get(botId) ?? (botId ? room.get("") ?? [] : []);
-      room.delete(botId);
-      if (botId) room.delete("");
-      if (room.size === 0) this.pendingSteers.delete(roomId);
-      return list;
-    }
-    const all = [...room.values()].flat();
-    this.pendingSteers.delete(roomId);
-    return all;
+    return this.live.drainSteers(roomId, botId);
   }
 
   peekSteers(roomId: string, botId?: string): string[] {
-    const room = this.pendingSteers.get(roomId);
-    if (!room) return [];
-    if (botId !== undefined) return room.get(botId) ?? [];
-    return [...room.values()].flat();
+    return this.live.peekSteers(roomId, botId);
   }
 
   listBots(): Bot[] {
-    const root = join(this.dataDir, "bots");
-    const ids = readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name);
-    return ids
-      .map((id) => this.readBot(id))
-      .filter((bot): bot is Bot => bot !== null)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return this.files.listBots();
   }
 
   createBot(input: {
@@ -642,13 +326,13 @@ export class GuildStore {
       throw new StoreError(409, `handle already taken: ${handle}`);
     }
 
-    const soulId = this.resolveMarkdownRef("souls", input.soulId, input.soul);
-    const agentTemplateId = this.resolveMarkdownRef(
+    const soulId = this.files.resolveMarkdownRef("souls", input.soulId, input.soul);
+    const agentTemplateId = this.files.resolveMarkdownRef(
       "agents",
       input.agentTemplateId,
       input.agent,
     );
-    const defaultPositionId = this.resolveMarkdownRef(
+    const defaultPositionId = this.files.resolveMarkdownRef(
       "positions",
       input.defaultPositionId,
       input.position,
@@ -676,20 +360,17 @@ export class GuildStore {
       model: input.model ?? null,
       createdAt: new Date().toISOString(),
     };
-    this.writeBot(bot);
+    this.files.writeBot(bot);
     this.addMember(GENERAL_CHANNEL_ID, bot.id);
-    this.clearRetired(handle);
+    this.files.clearRetired(handle);
     return bot;
   }
 
   deleteBot(id: string): { ok: true; id: string } {
     const bot = this.getBot(id);
     if (!bot) throw new StoreError(404, "bot not found");
-    const rooms = new Set<string>([...this.liveTurns.keys(), ...this.botAborts.keys()]);
-    for (const roomId of rooms) {
-      if (this.liveTurns.get(roomId)?.has(id) || this.botAborts.get(roomId)?.has(id)) {
-        this.abortTurn(roomId, id);
-      }
+    for (const roomId of this.live.activeBotRoomIds(id)) {
+      this.abortTurn(roomId, id);
     }
     for (const channel of this.listChannels()) {
       if (!channel.memberIds.includes(id)) continue;
@@ -705,9 +386,9 @@ export class GuildStore {
     for (const peer of this.listPeers()) {
       if (peer.memberIds.includes(id)) this.removeRoomDir(peer.id);
     }
-    this.removeBotDir(bot.id);
-    this.markRetired(bot.handle);
-    this.writeGuildNotes(dropHandle(this.readGuildNotes(), bot.handle));
+    this.files.removeBotDir(bot.id);
+    this.files.markRetired(bot.handle);
+    this.index.dropHandle(bot.handle);
     if (this.db.getMeta(MAIN_BOT_META) === id) this.db.deleteMeta(MAIN_BOT_META);
     return { ok: true, id: bot.id };
   }
@@ -764,49 +445,12 @@ export class GuildStore {
     if (prev) this.seatOnGeneral(prev);
   }
 
-  private readGuildNotes(): GuildIndexNote[] {
-    const raw = this.db.getMeta(GUILD_INDEX_META).trim();
-    if (!raw) return [];
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed)) return [];
-      return parsed.filter((item): item is GuildIndexNote => {
-        if (!item || typeof item !== "object") return false;
-        const note = item as GuildIndexNote;
-        return (
-          typeof note.id === "string" &&
-          typeof note.roomId === "string" &&
-          typeof note.channel === "string" &&
-          Array.isArray(note.handles) &&
-          typeof note.task === "string" &&
-          (note.status === "open" || note.status === "reported")
-        );
-      });
-    } catch {
-      return [];
-    }
-  }
-
-  private writeGuildNotes(notes: GuildIndexNote[]): void {
-    this.db.setMeta(GUILD_INDEX_META, JSON.stringify(notes));
-  }
-
-  /** Notes whose seats are still on that channel. */
   guildNotes(): GuildIndexNote[] {
-    return this.readGuildNotes().filter((note) => {
-      const room = this.getRoom(note.roomId);
-      if (!room || room.kind !== "channel") return false;
-      return note.handles.some((handle) => {
-        const bot = this.listBots().find(
-          (item) => item.handle.toLowerCase() === handle.toLowerCase(),
-        );
-        return Boolean(bot && room.memberIds.includes(bot.id));
-      });
-    });
+    return this.index.guildNotes();
   }
 
   guildIndexBlock(): string {
-    return formatGuildIndex(this.guildNotes());
+    return this.index.guildIndexBlock();
   }
 
   recordAssignment(input: {
@@ -815,45 +459,21 @@ export class GuildStore {
     handles: string[];
     task: string;
   }): void {
-    this.writeGuildNotes(recordNote(this.readGuildNotes(), input));
+    this.index.recordAssignment(input);
   }
 
   noteSeatReport(roomId: string, botId: string, body: string): void {
-    const handle = this.getBot(botId)?.handle;
-    if (!handle) return;
-    this.writeGuildNotes(reportNote(this.readGuildNotes(), roomId, handle, body));
+    this.index.noteSeatReport(roomId, botId, body);
   }
 
-  /**
-   * Follow-up in the guild master's whisper that names seats already on one quest.
-   * Null when the text names nobody, a new seat, or two quests.
-   */
-  followUpTarget(text: string): { roomId: string; channel: string; handles: string[] } | null {
-    const bots = this.listBots();
-    const mentioned = mentionedHandles(
-      text,
-      bots.map((bot) => bot.handle),
-    );
-    const hit = followUpRoom(this.guildNotes(), mentioned, (roomId, handle) => {
-      const room = this.getRoom(roomId);
-      const bot = bots.find((item) => item.handle.toLowerCase() === handle);
-      return Boolean(room && bot && room.memberIds.includes(bot.id));
-    });
-    if (!hit) return null;
-    const room = this.getRoom(hit.roomId);
-    if (!room || room.kind !== "channel") return null;
-    return { roomId: room.id, channel: room.name, handles: hit.handles };
+  followUpTarget(
+    text: string,
+  ): { roomId: string; channel: string; handles: string[] } | null {
+    return this.index.followUpTarget(text);
   }
 
   recallAssignment(id: string): string | null {
-    const key = id.trim();
-    const note = this.readGuildNotes().find((item) => item.id === key);
-    if (!note) return null;
-    const who = note.handles.map((handle) => `@${handle}`).join(" ");
-    const conclusion = note.report
-      ? `conclusion: ${note.report}`
-      : "conclusion: not reported yet";
-    return `${note.id} #${note.channel} ${who}\ntask: ${note.task}\n${conclusion}`;
+    return this.index.recallAssignment(id);
   }
 
   deleteChannel(id: string): { ok: true; id: string } {
@@ -869,16 +489,16 @@ export class GuildStore {
       this.deleteChannel(child.id);
     }
     this.removeRoomDir(room.id);
-    this.writeGuildNotes(dropRoom(this.readGuildNotes(), room.id));
+    this.index.dropRoom(room.id);
     return { ok: true, id: room.id };
   }
 
   getBot(id: string): Bot | null {
-    return this.readBot(id);
+    return this.files.readBot(id);
   }
 
   botDetail(id: string) {
-    const bot = this.readBot(id);
+    const bot = this.files.readBot(id);
     if (!bot) throw new StoreError(404, "bot not found");
     return {
       ...bot,
@@ -902,10 +522,10 @@ export class GuildStore {
       model?: ModelRef | null;
     },
   ): Bot {
-    const bot = this.readBot(id);
+    const bot = this.files.readBot(id);
     if (!bot) throw new StoreError(404, "bot not found");
     const name = input.name?.trim() || bot.name;
-    const handle = (input.handle?.trim().replace(/^@/, "") || bot.handle);
+    const handle = input.handle?.trim().replace(/^@/, "") || bot.handle;
     if (
       handle !== bot.handle &&
       this.listBots().some((other) => other.handle === handle)
@@ -922,13 +542,13 @@ export class GuildStore {
       }
     }
     if (input.soul?.body.trim()) {
-      this.patchLibrary("souls", bot.soulId, input.soul);
+      this.files.patchLibrary("souls", bot.soulId, input.soul);
     }
     if (input.agent?.body.trim()) {
-      this.patchLibrary("agents", bot.agentTemplateId, input.agent);
+      this.files.patchLibrary("agents", bot.agentTemplateId, input.agent);
     }
     if (input.position?.body.trim()) {
-      this.patchLibrary("positions", bot.defaultPositionId, input.position);
+      this.files.patchLibrary("positions", bot.defaultPositionId, input.position);
     }
     const next: Bot = {
       ...bot,
@@ -941,88 +561,11 @@ export class GuildStore {
         : bot.portrait,
       model: Object.hasOwn(input, "model") ? input.model ?? null : bot.model,
     };
-    this.writeBot(next);
+    this.files.writeBot(next);
     if (handle !== bot.handle) {
-      this.writeGuildNotes(renameHandle(this.readGuildNotes(), bot.handle, handle));
+      this.index.renameHandle(bot.handle, handle);
     }
     return next;
-  }
-
-  private patchLibrary(
-    kind: "souls" | "agents" | "positions",
-    id: string,
-    draft: { name: string; body: string },
-  ): void {
-    const existing = this.getLibrary(kind, id);
-    if (!existing) {
-      throw new StoreError(400, `${kind} id does not exist`);
-    }
-    this.writeLibraryItem(kind, {
-      ...existing,
-      name: draft.name.trim() || existing.name,
-      body: draft.body,
-    });
-  }
-
-  private writeBot(bot: Bot): void {
-    const dir = join(this.dataDir, "bots", bot.id);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "bot.json"), `${JSON.stringify(bot, null, 2)}\n`);
-    writeFileSync(
-      join(dir, "IDENTITY.md"),
-      `# ${bot.name}\n\nhandle: @${bot.handle}\n\n${bot.oneLiner ?? ""}\n`,
-    );
-  }
-
-  private resolveMarkdownRef(
-    kind: "souls" | "agents" | "positions",
-    existingId: string | undefined,
-    draft: { name: string; body: string } | undefined,
-  ): string {
-    if (existingId) {
-      if (!this.getLibrary(kind, existingId)) {
-        throw new StoreError(400, `${kind} id does not exist`);
-      }
-      return existingId;
-    }
-    if (draft && draft.body.trim()) {
-      const created = this.createLibrary(kind, {
-        name: draft.name.trim() || kind,
-        body: draft.body,
-      });
-      return created.id;
-    }
-    throw new StoreError(400, `${kind} markdown is required`);
-  }
-
-  private readLibraryItem(kind: LibraryKind, id: string): LibraryItem | null {
-    if (!id || /[\\/]/.test(id) || id === "." || id === "..") return null;
-    try {
-      const raw = readFileSync(
-        join(this.dataDir, "library", kind, id, "item.json"),
-        "utf8",
-      );
-      return JSON.parse(raw) as LibraryItem;
-    } catch {
-      return null;
-    }
-  }
-
-  private writeLibraryItem(kind: LibraryKind, item: LibraryItem): void {
-    const dir = join(this.dataDir, "library", kind, item.id);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "item.json"), `${JSON.stringify(item, null, 2)}\n`);
-    writeFileSync(join(dir, MARKDOWN[kind]), `${item.body}\n`);
-  }
-
-  private readBot(id: string): Bot | null {
-    if (!id || /[\\/]/.test(id) || id === "." || id === "..") return null;
-    try {
-      const raw = readFileSync(join(this.dataDir, "bots", id, "bot.json"), "utf8");
-      return JSON.parse(raw) as Bot;
-    } catch {
-      return null;
-    }
   }
 
   private ensureGeneralChannel(): void {
@@ -1062,10 +605,7 @@ export class GuildStore {
   }
 
   cronDeskDir(jobId: string): string {
-    if (!jobId || /[\\/]/.test(jobId) || jobId.includes("..")) {
-      throw new StoreError(400, "bad job id");
-    }
-    return join(this.dataDir, "cron", jobId);
+    return this.files.cronDeskDir(jobId);
   }
 
   cronSessionRoomId(jobId: string): string {
@@ -1193,7 +733,8 @@ export class GuildStore {
     if (branchDepth(this, parent) >= BRANCH_DEPTH_CAP) {
       throw new StoreError(400, "too many nested branches");
     }
-    const trimmed = String(name || "").replace(/^#/, "").trim() || clipBranchName(source.body);
+    const trimmed =
+      String(name || "").replace(/^#/, "").trim() || clipBranchName(source.body);
     if (trimmed === "general") {
       throw new StoreError(400, "cannot create #general");
     }
@@ -1246,7 +787,7 @@ export class GuildStore {
     if (room.name === trimmed) return room;
     const next = { ...room, name: trimmed };
     this.writeRoom(next);
-    this.writeGuildNotes(renameChannelLabel(this.readGuildNotes(), room.id, trimmed));
+    this.index.renameChannelLabel(room.id, trimmed);
     return next;
   }
 
@@ -1546,43 +1087,7 @@ export class GuildStore {
 
   private writeRoom(room: Room): void {
     this.db.upsertRoom(room);
-    mkdirSync(join(this.dataDir, "rooms", room.id), { recursive: true });
-  }
-
-  private retiredPath(): string {
-    return join(this.dataDir, "retired.json");
-  }
-
-  private readRetired(): Set<string> {
-    try {
-      const raw = JSON.parse(readFileSync(this.retiredPath(), "utf8")) as unknown;
-      if (!Array.isArray(raw)) return new Set();
-      return new Set(
-        raw.filter((item): item is string => typeof item === "string" && item.trim() !== ""),
-      );
-    } catch {
-      return new Set();
-    }
-  }
-
-  private writeRetired(handles: Set<string>): void {
-    writeFileSync(
-      this.retiredPath(),
-      `${JSON.stringify([...handles].sort(), null, 2)}\n`,
-    );
-  }
-
-  private markRetired(handle: string): void {
-    const next = this.readRetired();
-    next.add(handle);
-    this.writeRetired(next);
-  }
-
-  private clearRetired(handle: string): void {
-    const next = this.readRetired();
-    if (!next.has(handle)) return;
-    next.delete(handle);
-    this.writeRetired(next);
+    this.files.ensureRoomDir(room.id);
   }
 
   private removeRoomDir(roomId: string): void {
@@ -1590,155 +1095,47 @@ export class GuildStore {
       throw new StoreError(400, "bad room id");
     }
     this.db.deleteRoom(roomId);
-    rmSync(join(this.dataDir, "rooms", roomId), { recursive: true, force: true });
-  }
-
-  private removeBotDir(botId: string): void {
-    if (!botId || /[\\/]/.test(botId) || botId.includes("..")) {
-      throw new StoreError(400, "bad bot id");
-    }
-    rmSync(join(this.dataDir, "bots", botId), { recursive: true, force: true });
-  }
-
-  private channelMdPath(roomId: string): string {
-    const room = this.getRoom(roomId);
-    if (room?.kind === "cron") {
-      const jobId = roomId.replace(/^cron-/, "");
-      return join(this.cronDeskDir(jobId), "CHANNEL.md");
-    }
-    return join(this.dataDir, "rooms", roomId, "CHANNEL.md");
+    this.files.removeRoomDir(roomId);
   }
 
   readChannelMd(roomId: string): string {
-    const room = this.getRoom(roomId);
-    if (!room) throw new StoreError(404, "room not found");
-    if (room.kind !== "channel" && room.kind !== "cron") {
-      throw new StoreError(400, "Channel.md is only for channels");
-    }
-    const path = this.channelMdPath(roomId);
-    if (!existsSync(path)) return "";
-    return readFileSync(path, "utf8");
+    return this.files.readChannelMd(roomId);
   }
 
   writeChannelMd(roomId: string, body: string): string {
-    const room = this.getRoom(roomId);
-    if (!room) throw new StoreError(404, "room not found");
-    if (room.kind !== "channel" && room.kind !== "cron") {
-      throw new StoreError(400, "Channel.md is only for channels");
-    }
-    const text = typeof body === "string" ? body : "";
-    mkdirSync(dirname(this.channelMdPath(roomId)), { recursive: true });
-    writeFileSync(this.channelMdPath(roomId), text);
-    return text;
-  }
-
-  private botMemoryPath(botId: string): string {
-    return join(this.dataDir, "bots", botId, "MEMORY.md");
+    return this.files.writeChannelMd(roomId, body);
   }
 
   readBotMemory(botId: string): string {
-    if (!this.getBot(botId)) throw new StoreError(404, "bot not found");
-    const path = this.botMemoryPath(botId);
-    if (!existsSync(path)) return "";
-    return readFileSync(path, "utf8");
+    return this.files.readBotMemory(botId);
   }
 
   writeBotMemory(botId: string, body: string): string {
-    if (!this.getBot(botId)) throw new StoreError(404, "bot not found");
-    const text = typeof body === "string" ? body : "";
-    const path = this.botMemoryPath(botId);
-    const prev = existsSync(path) ? readFileSync(path, "utf8") : "";
-    if (prev !== text) snapshotMemoryFile(path, this.botMemoryLogDir(botId));
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, text);
-    return text;
-  }
-
-  private botMemoryLogDir(botId: string): string {
-    return join(this.dataDir, "bots", botId, "memory-log");
+    return this.files.writeBotMemory(botId, body);
   }
 
   listBotMemoryLog(botId: string): MemoryLogEntry[] {
-    if (!this.getBot(botId)) throw new StoreError(404, "bot not found");
-    return listMemoryLog(this.botMemoryLogDir(botId));
+    return this.files.listBotMemoryLog(botId);
   }
 
   restoreBotMemory(botId: string, id: string): string {
-    if (!this.getBot(botId)) throw new StoreError(404, "bot not found");
-    try {
-      return restoreMemoryFile(
-        this.botMemoryPath(botId),
-        this.botMemoryLogDir(botId),
-        id,
-      );
-    } catch {
-      throw new StoreError(404, "memory log not found");
-    }
-  }
-
-  private channelMemoryPath(roomId: string): string {
-    const room = this.getRoom(roomId);
-    if (room?.kind === "cron") {
-      const jobId = roomId.replace(/^cron-/, "");
-      return join(this.cronDeskDir(jobId), "MEMORY.md");
-    }
-    return join(this.dataDir, "rooms", roomId, "MEMORY.md");
+    return this.files.restoreBotMemory(botId, id);
   }
 
   readChannelMemory(roomId: string): string {
-    const room = this.getRoom(roomId);
-    if (!room) throw new StoreError(404, "room not found");
-    if (room.kind !== "channel" && room.kind !== "cron") {
-      throw new StoreError(400, "Channel MEMORY.md is only for channels");
-    }
-    const path = this.channelMemoryPath(roomId);
-    if (!existsSync(path)) return "";
-    return readFileSync(path, "utf8");
+    return this.files.readChannelMemory(roomId);
   }
 
   writeChannelMemory(roomId: string, body: string): string {
-    const room = this.getRoom(roomId);
-    if (!room) throw new StoreError(404, "room not found");
-    if (room.kind !== "channel" && room.kind !== "cron") {
-      throw new StoreError(400, "Channel MEMORY.md is only for channels");
-    }
-    const text = typeof body === "string" ? body : "";
-    const path = this.channelMemoryPath(roomId);
-    const prev = existsSync(path) ? readFileSync(path, "utf8") : "";
-    if (prev !== text) snapshotMemoryFile(path, this.channelMemoryLogDir(roomId));
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, text);
-    return text;
-  }
-
-  private channelMemoryLogDir(roomId: string): string {
-    return join(dirname(this.channelMemoryPath(roomId)), "memory-log");
+    return this.files.writeChannelMemory(roomId, body);
   }
 
   listChannelMemoryLog(roomId: string): MemoryLogEntry[] {
-    const room = this.getRoom(roomId);
-    if (!room) throw new StoreError(404, "room not found");
-    if (room.kind !== "channel" && room.kind !== "cron") {
-      throw new StoreError(400, "Channel MEMORY.md is only for channels");
-    }
-    return listMemoryLog(this.channelMemoryLogDir(roomId));
+    return this.files.listChannelMemoryLog(roomId);
   }
 
   restoreChannelMemory(roomId: string, id: string): string {
-    const room = this.getRoom(roomId);
-    if (!room) throw new StoreError(404, "room not found");
-    if (room.kind !== "channel" && room.kind !== "cron") {
-      throw new StoreError(400, "Channel MEMORY.md is only for channels");
-    }
-    try {
-      return restoreMemoryFile(
-        this.channelMemoryPath(roomId),
-        this.channelMemoryLogDir(roomId),
-        id,
-      );
-    } catch {
-      throw new StoreError(404, "memory log not found");
-    }
+    return this.files.restoreChannelMemory(roomId, id);
   }
 
   private writeMessages(roomId: string, messages: ChatMessage[]): void {
@@ -1819,81 +1216,6 @@ export class GuildStore {
     this.db.insertCronRun(run);
     this.db.pruneCronRuns(run.jobId, keep);
   }
-}
-
-function normalizePortrait(raw: string | null | undefined): string | undefined {
-  if (raw == null) return undefined;
-  const value = raw.trim();
-  if (!value) return undefined;
-  if (!/^\/generated\/[A-Za-z0-9._-]+$/.test(value)) {
-    throw new StoreError(400, "invalid portrait");
-  }
-  return value;
-}
-
-export class StoreError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = "StoreError";
-  }
-}
-
-export function slugify(name: string): string {
-  const slug = name
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return slug || "item";
-}
-
-function uniqueSlug(base: string, existing: string[]): string {
-  if (!existing.includes(base)) return base;
-  return `${base}-${randomUUID().slice(0, 8)}`;
-}
-
-function cloneBranchMessages(items: ChatMessage[], roomId: string): ChatMessage[] {
-  const idMap = new Map<string, string>();
-  return items.map((item) => {
-    const id = randomUUID();
-    idMap.set(item.id, id);
-    const next: ChatMessage = {
-      id,
-      roomId,
-      author: item.author,
-      body: item.body,
-      createdAt: item.createdAt,
-    };
-    if (item.parts?.length) next.parts = item.parts;
-    if (item.attachments?.length) next.attachments = item.attachments;
-    if (item.usage) next.usage = item.usage;
-    if (item.finishedAt) next.finishedAt = item.finishedAt;
-    if (item.mentions) next.mentions = item.mentions;
-    if (item.steer) next.steer = true;
-    if (item.steerBotId) next.steerBotId = item.steerBotId;
-    const replyTo = item.replyTo ? idMap.get(item.replyTo) : undefined;
-    if (replyTo) next.replyTo = replyTo;
-    return next;
-  });
-}
-
-function clipBranchName(body: string): string {
-  return String(body || "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 28) || "branch";
-}
-
-function uniqueChannelName(name: string, taken: string[]): string {
-  if (!taken.includes(name)) return name;
-  for (let i = 2; i < 50; i++) {
-    const next = `${name} ${i}`;
-    if (!taken.includes(next)) return next;
-  }
-  return `${name} ${randomUUID().slice(0, 4)}`;
 }
 
 function branchDepth(store: GuildStore, room: Room): number {

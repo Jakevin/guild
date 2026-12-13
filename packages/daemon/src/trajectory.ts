@@ -1,5 +1,5 @@
 import type { ChatMessage } from "@guild/protocol";
-import type { ToolTrace } from "./tools.ts";
+import type { ToolTrace } from "./tools/types.ts";
 
 export type TrajectoryKind =
   | "system"

@@ -77,7 +77,7 @@ test("ChatGPT Codex and Copilot reasoning omit temperature", () => {
 });
 
 test("OAuth llmComplete rethrows AbortError instead of formatting a timeout", () => {
-  const src = readFileSync(new URL("../src/llm.ts", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../src/llm/complete.ts", import.meta.url), "utf8");
   const oauthArm = src.slice(src.indexOf("OAUTH_PICKER_IDS.has(target.providerId)"));
   const catchArm = oauthArm.slice(oauthArm.indexOf("} catch (error) {"));
   assert.match(

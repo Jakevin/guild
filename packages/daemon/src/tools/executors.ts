@@ -1,0 +1,490 @@
+import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { listHostSkills } from "../host-skills.ts";
+import {
+  defaultWorkspace,
+  gateTool,
+  parseSandbox,
+  resolveToolPath,
+} from "../workspace.ts";
+import {
+  isTruncatedToolArgs,
+  knownToolNames,
+  unknownToolMessage,
+} from "./definitions.ts";
+import { renderSkillContent, skillBundleDir, skillKey } from "./format.ts";
+import type {
+  SkillRef,
+  SpawnHandle,
+  ToolContext,
+  ToolOutcome,
+  ToolTrace,
+} from "./types.ts";
+
+const HOME = homedir();
+const OUTPUT_CAP = 16_000;
+
+/** Pin the turn's handle Map before dispatch spreads a rest clone. */
+export function attachSpawnHandles(ctx: ToolContext): Map<string, SpawnHandle> {
+  if (!ctx.spawnHandles) ctx.spawnHandles = new Map();
+  return ctx.spawnHandles;
+}
+
+/** Stall/round wrap is not User Stop; still stop leftover background children. */
+export function abortBackgroundSpawns(ctx: ToolContext): void {
+  const handles = ctx.spawnHandles;
+  if (!handles) return;
+  for (const handle of handles.values()) {
+    handle.abort?.abort();
+  }
+}
+
+export async function executeTool(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: ToolContext = {},
+): Promise<ToolOutcome> {
+  try {
+    if (isTruncatedToolArgs(args)) {
+      return {
+        text: "tool arguments were truncated by the output token limit; do not retry the same call unchanged",
+        isError: true,
+      };
+    }
+    const refused = gateTool(name, args, ctx);
+    if (refused) return refused;
+    attachSpawnHandles(ctx);
+    if (ctx.dispatch) {
+      return await ctx.dispatch(name, args, ctx);
+    }
+    return await builtinExecute(name, args, ctx);
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    return {
+      text: error instanceof Error ? error.message : String(error),
+      isError: true,
+    };
+  }
+}
+
+export async function builtinExecute(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: ToolContext = {},
+): Promise<ToolOutcome> {
+  try {
+    // workspace_write resolves relative paths from the workspace root, which
+    // defaults to the guild checkout (same root gateTool checks against).
+    const pathBase =
+      parseSandbox(ctx.sandbox) !== "full_access"
+        ? resolveToolPath(ctx.workspace?.trim() || defaultWorkspace())
+        : HOME;
+    if (name === "run") {
+      return await runCommand(
+        asString(args.command),
+        typeof args.workdir === "string" ? args.workdir : "",
+        pathBase,
+        {
+          timeoutSec: optionalTimeoutSec(args.timeout),
+          signal: ctx.signal,
+        },
+      );
+    }
+    if (name === "read") return readFile(asString(args.path), pathBase);
+    if (name === "write") {
+      if (ctx.allowWrite === false) {
+        return { text: "this subagent is read-only; write is disabled", isError: true };
+      }
+      return writeFile(
+        asString(args.path),
+        asString(args.content, true),
+        pathBase,
+      );
+    }
+    if (name === "list") return listDir(asString(args.path), pathBase);
+    if (name === "skill") return loadSkill(asString(args.name), ctx.skills ?? []);
+    if (name === "spawn") {
+      const { runSpawnJobs } = await import("../subagent.ts");
+      return runSpawnJobs(args, ctx);
+    }
+    if (name === "read_spawn") {
+      const { readSpawn } = await import("../subagent.ts");
+      return readSpawn(args, ctx);
+    }
+    if (name === "image_gen") {
+      const { generateImage } = await import("../image-gen.ts");
+      return generateImage({
+        prompt: asString(args.prompt),
+        aspectRatio:
+          typeof args.aspect_ratio === "string" ? args.aspect_ratio : "",
+        dataDir: ctx.dataDir,
+        env: ctx.env,
+      });
+    }
+    if (name === "tts") {
+      const { generateSpeech } = await import("../tts.ts");
+      const out = await generateSpeech({
+        text: asString(args.text),
+        voice: typeof args.voice === "string" ? args.voice : "",
+        dataDir: ctx.dataDir,
+        signal: ctx.signal,
+      });
+      return { text: out.text, isError: Boolean(out.isError) };
+    }
+    if (name === "cronjob") {
+      return {
+        text: "cronjob needs guildd (the cron plugin)",
+        isError: true,
+      };
+    }
+    if (name === "browser") {
+      const { runBrowser } = await import("../browser.ts");
+      return runBrowser(args, {
+        dataDir: ctx.dataDir,
+        env: ctx.env,
+        signal: ctx.signal,
+      });
+    }
+    if (name === "computer") {
+      const { runComputer } = await import("../computer.ts");
+      return runComputer(args, ctx);
+    }
+    if (name.startsWith("mcp__")) {
+      const { callMcpTool } = await import("../mcp.ts");
+      if (!ctx.dataDir) return { text: "mcp needs a dataDir", isError: true };
+      return callMcpTool(ctx.dataDir, name, args, ctx.mcpTools ?? []);
+    }
+    return { text: unknownToolMessage(name, knownToolNames(ctx)), isError: true };
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    return {
+      text: error instanceof Error ? error.message : String(error),
+      isError: true,
+    };
+  }
+}
+
+export function emitProgress(
+  ctx: ToolContext,
+  traces: ToolTrace[],
+  thinking = "",
+  draft = "",
+): void {
+  ctx.onProgress?.({
+    traces,
+    thinking,
+    ...(draft ? { draft } : {}),
+  });
+}
+
+export function throwIfAborted(ctx: ToolContext): void {
+  if (!ctx.signal?.aborted) return;
+  const err = new Error("aborted");
+  err.name = "AbortError";
+  throw err;
+}
+
+/** User Stop only. No wall-clock round fuse — Pi/Codex/Hermes wait on the stream. */
+export function roundSignal(ctx: ToolContext): AbortSignal | undefined {
+  return ctx.signal;
+}
+
+export function takeSteers(ctx: ToolContext): string | null {
+  const kept = (ctx.pullSteers?.() ?? [])
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (!kept.length) return null;
+  return [
+    "The user sent this while you were already working. Incorporate it without dropping the unfinished task. If it changes priority, follow it; otherwise address it and then resume.",
+    "",
+    "<user_steer>",
+    kept.join("\n\n"),
+    "</user_steer>",
+  ].join("\n");
+}
+
+export async function executeToolTraced(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+  traces: ToolTrace[],
+  thinking = "",
+): Promise<ToolOutcome> {
+  throwIfAborted(ctx);
+  const row: ToolTrace = {
+    name,
+    args,
+    text: "",
+    isError: false,
+    running: true,
+  };
+  traces.push(row);
+  emitProgress(ctx, traces, thinking);
+  try {
+    const outcome = await executeTool(name, args, ctx);
+    row.text = outcome.text;
+    row.isError = outcome.isError;
+    delete row.running;
+    emitProgress(ctx, traces, thinking);
+    return outcome;
+  } catch (error) {
+    row.text = "aborted";
+    row.isError = true;
+    delete row.running;
+    throw error;
+  }
+}
+
+function asString(value: unknown, allowEmpty = false): string {
+  if (typeof value !== "string") throw new Error("expected a string argument");
+  if (!allowEmpty && !value.trim()) throw new Error("empty argument");
+  return value;
+}
+
+function resolveUserPath(input: string, base = HOME): string {
+  return resolveToolPath(input, base);
+}
+
+function clip(text: string): string {
+  if (text.length <= OUTPUT_CAP) return text;
+  return `${text.slice(0, OUTPUT_CAP)}\n… truncated …`;
+}
+
+function formatRunOutput(input: {
+  stdout?: string;
+  stderr?: string;
+  extra?: string[];
+}): string {
+  const stdout = String(input.stdout ?? "").trim();
+  const stderr = String(input.stderr ?? "").trim();
+  const chunks = [stdout || ""];
+  if (stderr) chunks.push(`[stderr]\n${stderr}`);
+  const body = clip(chunks.join("\n").trim() || "(no output)");
+  const extra = (input.extra ?? []).filter(Boolean);
+  return extra.length ? `${body}\n${extra.join("\n")}` : body;
+}
+
+function killProcessTree(pid: number | undefined): void {
+  if (!pid || pid <= 0) return;
+  try {
+    if (process.platform === "win32") {
+      spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+      return;
+    }
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+function optionalTimeoutSec(raw: unknown): number | undefined {
+  if (raw == null || raw === "") return undefined;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  return n;
+}
+
+async function runCommand(
+  command: string,
+  workdir = "",
+  defaultCwd = HOME,
+  opts: { timeoutSec?: number; signal?: AbortSignal } = {},
+): Promise<ToolOutcome> {
+  const cmd = command.trim();
+  if (!cmd) return { text: "empty command", isError: true };
+  if (/rm\s+-[a-zA-Z]*r[a-zA-Z]*f\s+\/(\s|$)/.test(cmd) || /^mkfs\b/.test(cmd)) {
+    return { text: "refused destructive command", isError: true };
+  }
+  if (opts.signal?.aborted) {
+    const err = new Error("aborted");
+    err.name = "AbortError";
+    throw err;
+  }
+  const cwd = workdir.trim() ? resolveUserPath(workdir, defaultCwd) : defaultCwd;
+  const shell = process.env.SHELL || "/bin/zsh";
+  const timeoutMs =
+    opts.timeoutSec !== undefined
+      ? Math.max(1, Math.round(opts.timeoutSec * 1000))
+      : undefined;
+  return await new Promise<ToolOutcome>((resolve, reject) => {
+    const child = spawn(shell, ["-lc", cmd], {
+      cwd,
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    });
+    const pid = child.pid;
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cap = OUTPUT_CAP * 2;
+    const take = (prev: string, chunk: Buffer | string) => {
+      if (prev.length >= cap) return prev;
+      const next = prev + String(chunk);
+      return next.length > cap ? next.slice(0, cap) : next;
+    };
+    const finish = (outcome: ToolOutcome) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(outcome);
+    };
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    const onAbort = () => {
+      killProcessTree(pid);
+      setTimeout(() => {
+        if (child.exitCode == null && child.signalCode == null) {
+          try {
+            if (pid && process.platform !== "win32") process.kill(-pid, "SIGKILL");
+            else child.kill("SIGKILL");
+          } catch {
+            /* already gone */
+          }
+        }
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, 200);
+    };
+    const cleanup = () => {
+      opts.signal?.removeEventListener("abort", onAbort);
+      if (timer) clearTimeout(timer);
+    };
+    if (opts.signal?.aborted) {
+      onAbort();
+      const err = new Error("aborted");
+      err.name = "AbortError";
+      fail(err);
+      return;
+    }
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        onAbort();
+      }, timeoutMs);
+    }
+    child.stdout?.on("data", (chunk) => {
+      stdout = take(stdout, chunk);
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr = take(stderr, chunk);
+    });
+    child.on("error", (error) => {
+      fail(error instanceof Error ? error : new Error(String(error)));
+    });
+    child.on("close", (code) => {
+      if (opts.signal?.aborted) {
+        const err = new Error("aborted");
+        err.name = "AbortError";
+        fail(err);
+        return;
+      }
+      if (timedOut) {
+        finish({
+          text: formatRunOutput({
+            stdout,
+            stderr,
+            extra: [`[timed out after ${timeoutMs}ms]`],
+          }),
+          isError: true,
+        });
+        return;
+      }
+      if (code === 0) {
+        finish({
+          text: formatRunOutput({ stdout, stderr, extra: ["[exit code: 0]"] }),
+          isError: false,
+        });
+        return;
+      }
+      if (typeof code === "number") {
+        finish({
+          text: formatRunOutput({
+            stdout,
+            stderr,
+            extra: [`[exit code: ${code}]`],
+          }),
+          isError: false,
+        });
+        return;
+      }
+      finish({
+        text: clip(stderr.trim() || "command failed"),
+        isError: true,
+      });
+    });
+  });
+}
+
+function readFile(path: string, base = HOME): ToolOutcome {
+  const target = resolveUserPath(path, base);
+  const raw = readFileSync(target);
+  if (raw.includes(0)) {
+    return { text: "binary file", isError: true };
+  }
+  return { text: clip(raw.toString("utf8")), isError: false };
+}
+
+function writeFile(path: string, content: string, base = HOME): ToolOutcome {
+  const target = resolveUserPath(path, base);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, content);
+  return { text: `wrote ${target} (${content.length} bytes)`, isError: false };
+}
+
+function listDir(path: string, base = HOME): ToolOutcome {
+  const target = resolveUserPath(path, base);
+  const entries = readdirSync(target, { withFileTypes: true }).slice(0, 200);
+  const lines = entries.map((entry) => {
+    const kind = entry.isDirectory() ? "dir" : entry.isSymbolicLink() ? "link" : "file";
+    let extra = "";
+    try {
+      if (entry.isFile()) extra = ` ${statSync(resolve(target, entry.name)).size}`;
+    } catch {
+      /* ignore */
+    }
+    return `${kind}\t${entry.name}${extra}`;
+  });
+  return { text: lines.join("\n") || "(empty)", isError: false };
+}
+
+function liveHostSkill(staffed: SkillRef, want: string) {
+  try {
+    const slug = skillKey(staffed.slug || staffed.name);
+    return listHostSkills().find((item) => {
+      const id = skillKey(item.slug);
+      const name = skillKey(item.name);
+      return id === slug || name === slug || id === want || name === want;
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+function loadSkill(name: string, skills: SkillRef[]): ToolOutcome {
+  const want = skillKey(name);
+  const hit = skills.find(
+    (item) => skillKey(item.name) === want || skillKey(item.slug || "") === want,
+  );
+  if (!hit) {
+    const available = skills.map((item) => item.name).join(", ") || "(none)";
+    return { text: `unknown skill: ${name}. Available: ${available}`, isError: true };
+  }
+  const host = liveHostSkill(hit, want);
+  const body = host?.body || hit.body;
+  const dir = host?.path ? skillBundleDir(host.path) : undefined;
+  return { text: clip(renderSkillContent(hit.name, body, dir)), isError: false };
+}

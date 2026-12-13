@@ -1,4 +1,4 @@
-import type { ToolContext } from "./tools.ts";
+import type { ToolContext } from "./tools/types.ts";
 
 const THRESHOLD = 0.5;
 const MAX_NUDGES = 8;

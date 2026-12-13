@@ -2,16 +2,15 @@ import { randomUUID } from "node:crypto";
 import { parseAgentFile } from "./agent-file.ts";
 import { listHostAgents, type HostAgent } from "./host-agents.ts";
 import type { LibraryItem } from "@guild/protocol";
-import { parseSandbox, type Sandbox } from "./harness.ts";
-import {
-  hostContext,
-  EMPTY_AFTER_TOOLS,
-  TOOL_LOOP_EXHAUSTED,
-  type SpawnHandle,
-  type SubAgentRef,
-  type ToolContext,
-  type ToolOutcome,
-} from "./tools.ts";
+import { parseSandbox, type Sandbox } from "./workspace.ts";
+import { hostContext } from "./tools/format.ts";
+import { EMPTY_AFTER_TOOLS, TOOL_LOOP_EXHAUSTED } from "./tools/definitions.ts";
+import type {
+  SpawnHandle,
+  SubAgentRef,
+  ToolContext,
+  ToolOutcome,
+} from "./tools/types.ts";
 
 const OUTPUT_CAP = 16_000;
 const DEFAULT_WORKER: SubAgentRef = {

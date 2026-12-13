@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,14 +13,17 @@ import {
   buildTidyPrompt,
   clipTidyAsk,
   formatTurnEvidence,
+  harvestBotMemory,
   localMergeQuestMemory,
+  MEMORY_FILE_CAP,
   parseTidyMemory,
   parseVerifyVerdict,
   shouldHarvestMemory,
   shouldVerifyMemory,
   stampMemoryUpdated,
 } from "../src/memory.ts";
-import { closeServer, listen as listenApp } from "./app.ts";
+import { closeApp, closeServer, listen as listenApp } from "./app.ts";
+import { readPageBundle } from "./public-source.ts";
 import { bareDmRoomId, GuildStore, isBareDmId } from "../src/store.ts";
 
 const CHAT_HTML = fileURLToPath(
@@ -517,7 +521,7 @@ test("DELETE /dms/peer-id/messages refuses a handoff inbox", async () => {
 });
 
 test("chat page edits Channel MEMORY.md and bot MEMORY.md", () => {
-  const html = readFileSync(CHAT_HTML, "utf8");
+  const html = readPageBundle(CHAT_HTML);
   assert.match(html, /channel-memory-body/);
   assert.match(html, /\/memory\.md/);
   assert.match(html, /bot-memory/);
@@ -534,4 +538,161 @@ test("chat page edits Channel MEMORY.md and bot MEMORY.md", () => {
   assert.match(html, /memory\.tidySaved/);
   assert.match(html, /bot-memory-restore/);
   assert.match(html, /channel-memory-restore/);
+});
+
+test("formatTurnEvidence drops non-act tools when acts >= 8 instead of slice(-0)", () => {
+  const earlyFail = {
+    type: "tool" as const,
+    name: "run",
+    detail: "early-check",
+    output: "broken\n[exit code: 1]",
+    isError: true,
+  };
+  const sevenRuns = Array.from({ length: 7 }, (_, i) => ({
+    type: "tool" as const,
+    name: "run",
+    detail: `act-${i}`,
+    output: "ok",
+  }));
+  const reads = Array.from({ length: 6 }, (_, i) => ({
+    type: "tool" as const,
+    name: "read",
+    detail: `noise-read-${i}.ts`,
+    output: `${"z".repeat(1200)}`,
+  }));
+  const evidence = formatTurnEvidence([earlyFail, ...sevenRuns, ...reads]);
+  assert.match(evidence, /early-check/);
+  assert.match(evidence, /\[exit code: 1\]/);
+  assert.doesNotMatch(evidence, /noise-read-/);
+});
+
+test("parseTidyMemory redacts secrets and clips to MEMORY_FILE_CAP", () => {
+  const now = new Date("2026-09-07T01:26:28.717Z");
+  const longBody = [
+    "- sk-secretkey1234567890",
+    "- Bearer tokensecretvalue999",
+    "- api_key=supersecretvalue123",
+    `- ${"a".repeat(MEMORY_FILE_CAP + 500)}`,
+  ].join("\n");
+  const parsed = parseTidyMemory(
+    JSON.stringify({ plan: "clean", needs: [], dropped: [], body: longBody }),
+    now,
+  );
+  assert.ok(parsed);
+  assert.doesNotMatch(parsed.body, /sk-secretkey/);
+  assert.doesNotMatch(parsed.body, /tokensecretvalue999/);
+  assert.doesNotMatch(parsed.body, /supersecretvalue123/);
+  assert.match(parsed.body, /\[redacted-key\]/);
+  assert.match(parsed.body, /Bearer \[redacted\]/);
+  assert.match(parsed.body, /api_key=\[redacted\]/);
+  assert.ok(parsed.body.length <= MEMORY_FILE_CAP + 64);
+});
+
+test("harvestBotMemory honors verified override and MemoryService verifies once per turn and serializes writes", async () => {
+  const dataDir = tempHome();
+  const store = new GuildStore(dataDir);
+  const rd = store.listBots().find((bot) => bot.handle === "rd");
+  assert.ok(rd);
+  store.close();
+
+  const skipped = await (() => {
+    const s = new GuildStore(dataDir);
+    return harvestBotMemory({
+      store: s,
+      botId: rd.id,
+      userMessage: "Run the deploy script and verify it",
+      reply: "Done",
+      parts: [{ type: "tool", name: "run", detail: "deploy", output: "ok" }],
+      verified: "fail",
+    }).finally(() => s.close());
+  })();
+  assert.equal(skipped.updated, false);
+  assert.equal(skipped.skipped, "fail");
+
+  let verifyCalls = 0;
+  let extractCalls = 0;
+  let inFlightExtract = 0;
+  let maxConcurrentExtract = 0;
+  const mockLlm = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+      messages?: { content?: string }[];
+    };
+    const prompt = payload.messages?.map((m) => m.content || "").join("\n") || "";
+    if (prompt.includes("Reply JSON only:")) {
+      verifyCalls += 1;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: '{"verdict":"pass","why":"ok"}' } }],
+        }),
+      );
+      return;
+    }
+    extractCalls += 1;
+    inFlightExtract += 1;
+    maxConcurrentExtract = Math.max(maxConcurrentExtract, inFlightExtract);
+    await new Promise((r) => setTimeout(r, 40));
+    inFlightExtract -= 1;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: `## Current\n- 2026-12-13 verified update #${extractCalls}`,
+            },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => mockLlm.listen(0, "127.0.0.1", resolve));
+  const port = (mockLlm.address() as { port: number }).port;
+
+  writeModelsFile(dataDir, {
+    default: { provider: "mock", model: "mock-model" },
+    providers: {
+      mock: {
+        name: "Mock",
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        api: "openai-completions",
+        apiKey: "mock-key",
+        models: [{ id: "mock-model", name: "Mock" }],
+      },
+    },
+  });
+
+  const app = await listenApp(dataDir, {});
+  try {
+    const ch = app.ctx.store.guild.createChannel("mem-lock");
+    app.ctx.emit("guild/turn-complete", {
+      roomId: ch.id,
+      botId: rd.id,
+      userText: "Please deploy the release and record the convention",
+      reply: "Deployed cleanly to staging.",
+      parts: [{ type: "tool", name: "run", detail: "deploy", output: "ok" }],
+    });
+    app.ctx.emit("guild/turn-complete", {
+      roomId: ch.id,
+      botId: rd.id,
+      userText: "Please check another convention after deploy",
+      reply: "Checked and confirmed.",
+      parts: [{ type: "tool", name: "run", detail: "check", output: "ok" }],
+    });
+    const deadline = Date.now() + 5000;
+    while (extractCalls < 4 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(verifyCalls, 2);
+    assert.equal(extractCalls, 4);
+    assert.match(app.ctx.store.guild.readBotMemory(rd.id), /verified update/);
+    assert.match(app.ctx.store.guild.readChannelMemory(ch.id), /verified update/);
+    assert.ok(maxConcurrentExtract <= 2);
+  } finally {
+    await closeApp(app);
+    await closeServer(mockLlm);
+  }
 });

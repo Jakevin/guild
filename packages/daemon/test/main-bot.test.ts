@@ -486,3 +486,43 @@ test("GET PUT DELETE /main-bot", async () => {
     await closeApp(app);
   }
 });
+
+test("guild-master DM follow-up clears stale extras.mentions so all target handles wake", async () => {
+  const dir = tempHome();
+  const store = new GuildStore(dir);
+  try {
+    const infra = store.listBots().find((bot) => bot.handle === "infra");
+    const pm = store.listBots().find((bot) => bot.handle === "pm");
+    const rd = store.listBots().find((bot) => bot.handle === "rd");
+    assert.ok(infra && pm && rd);
+    store.setMainBot(infra.id);
+    const ops = store.createChannel("ops");
+    stageAssign(store, { channel: "ops", handles: ["pm", "rd"], task: "對齊發布清單" });
+    const woken: string[] = [];
+    const dm = store.openDm(infra.id);
+    await postUserMessage(
+      store,
+      dm.id,
+      "@pm @rd 再確認一次",
+      process.env,
+      undefined,
+      undefined,
+      undefined,
+      {
+        harvest: false,
+        mcp: false,
+        mentions: [pm.id],
+        turn: async (input) => {
+          woken.push(input.botId || "");
+          return { body: "收到", parts: [], source: "local", system: "" };
+        },
+      },
+    );
+    assert.deepEqual(woken.sort(), [pm.id, rd.id].sort());
+    const opsMsgs = store.listMessages(ops.id);
+    assert.equal(opsMsgs[0].author, "you");
+    assert.deepEqual(opsMsgs[0].mentions?.slice().sort(), [pm.id, rd.id].sort());
+  } finally {
+    store.close();
+  }
+});

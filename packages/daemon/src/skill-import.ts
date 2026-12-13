@@ -1,4 +1,4 @@
-import { StoreError } from "./store.ts";
+import { StoreError } from "./errors.ts";
 
 export type ImportedSkill = {
   name: string;

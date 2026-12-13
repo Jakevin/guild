@@ -268,7 +268,7 @@ test("generated file names reject traversal", () => {
 
 test("image_gen timeout is separate from the LLM round", () => {
   assert.equal(IMAGE_GEN_TIMEOUT_MS, 300_000);
-  const oauth = readFileSync(new URL("../src/oauth.ts", import.meta.url), "utf8");
+  const oauth = readFileSync(new URL("../src/oauth/complete.ts", import.meta.url), "utf8");
   assert.match(oauth, /STREAM_IDLE_TIMEOUT_MS = 300_000/);
   assert.match(oauth, /not a turn wall clock/);
   assert.doesNotMatch(oauth, /LLM_ROUND_TIMEOUT_MS/);
@@ -814,8 +814,11 @@ test("tool loop last-resort round fuse and Hermes wrap tools=None", () => {
   assert.equal(nextToolRound(SPAWN_TOOL_ROUNDS, 1), "stop");
   assert.equal(nextToolRound(SPAWN_TOOL_ROUNDS, 0), "continue");
   assert.match(TOOL_LOOP_EXHAUSTED, /再送一次/);
-  const oauth = readFileSync(new URL("../src/oauth.ts", import.meta.url), "utf8");
-  const llm = readFileSync(new URL("../src/llm.ts", import.meta.url), "utf8");
+  const oauth = readFileSync(new URL("../src/oauth/complete.ts", import.meta.url), "utf8");
+  const llm =
+    readFileSync(new URL("../src/llm/stream-openai.ts", import.meta.url), "utf8") +
+    "\n" +
+    readFileSync(new URL("../src/llm/adapters.ts", import.meta.url), "utf8");
   const loop = readFileSync(new URL("../src/harness.ts", import.meta.url), "utf8");
   assert.doesNotMatch(oauth, /too many tool rounds/);
   assert.doesNotMatch(oauth, /round < 8/);

@@ -1,8 +1,7 @@
 import { Service, type Context } from "cordis";
 import { runMainTool, type MainToolResult } from "../main-bot.ts";
 import type { GuildStore } from "../store.ts";
-
-const NAMES = ["create_bot", "create_channel", "assign", "recall"] as const;
+import { MASTER_TOOL_NAMES } from "../tools/types.ts";
 
 export async function callMainTool(
   store: GuildStore,
@@ -19,7 +18,7 @@ export class MainBotService extends Service {
 
   constructor(ctx: Context) {
     super(ctx, "mainBot");
-    for (const name of NAMES) {
+    for (const name of MASTER_TOOL_NAMES) {
       ctx.tools.register(name, (args, toolCtx) =>
         callMainTool(this.ctx.store.guild, name, args, toolCtx.main),
       );

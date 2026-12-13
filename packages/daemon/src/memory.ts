@@ -105,9 +105,10 @@ export function formatTurnEvidence(parts?: ChatPart[]): string {
   if (!tools.length) return "";
   const acts = tools.filter(({ part }) => isActName(part.name));
   const spare = Math.max(0, EVIDENCE_TOOLS - acts.length);
-  const filler = tools
-    .filter(({ part }) => !isActName(part.name))
-    .slice(-spare);
+  const filler =
+    spare > 0
+      ? tools.filter(({ part }) => !isActName(part.name)).slice(-spare)
+      : [];
   const chosen = [...acts, ...filler].sort((a, b) => a.index - b.index);
   const block = chosen
     .map(({ part }) => {
@@ -274,6 +275,57 @@ export async function extractMemory(input: {
   return result?.text ?? null;
 }
 
+async function harvestMemoryCore(input: {
+  dataDir: string;
+  env?: NodeJS.ProcessEnv;
+  prefer?: ModelRef | null;
+  scope: "bot" | "channel";
+  current: string;
+  userMessage: string;
+  replyText: string;
+  nonActTurn: string;
+  parts?: ChatPart[];
+  verified?: MemoryVerdict | null;
+  write: (body: string) => string;
+}): Promise<{ updated: boolean; body: string; skipped?: MemoryVerdict }> {
+  if (!shouldHarvestMemory(input.userMessage, input.replyText)) {
+    return { updated: false, body: input.current };
+  }
+  const hasAct = shouldVerifyMemory(input.parts);
+  const evidence = formatTurnEvidence(input.parts);
+  if (hasAct) {
+    const verdict =
+      input.verified !== undefined
+        ? input.verified
+        : await verifyTurn({
+            dataDir: input.dataDir,
+            env: input.env,
+            userMessage: input.userMessage,
+            evidence,
+          });
+    if (!allowMemoryHarvest(true, verdict)) {
+      return { updated: false, body: input.current, skipped: verdict ?? undefined };
+    }
+  }
+  const turn = hasAct
+    ? `User: ${input.userMessage}\nObserved:\n${evidence}`
+    : input.nonActTurn;
+  const extracted = await extractMemory({
+    dataDir: input.dataDir,
+    env: input.env,
+    prefer: input.prefer,
+    scope: input.scope,
+    current: input.current,
+    turn,
+  });
+  const next = applyMemoryUpdate(input.current, extracted);
+  if (next == null) return { updated: false, body: input.current };
+  return {
+    updated: true,
+    body: input.write(stampMemoryUpdated(next)),
+  };
+}
+
 export async function harvestBotMemory(input: {
   store: GuildStore;
   botId: string;
@@ -282,42 +334,21 @@ export async function harvestBotMemory(input: {
   parts?: ChatPart[];
   env?: NodeJS.ProcessEnv;
   prefer?: ModelRef | null;
+  verified?: MemoryVerdict | null;
 }): Promise<{ updated: boolean; body: string; skipped?: MemoryVerdict }> {
-  const current = input.store.readBotMemory(input.botId);
-  if (!shouldHarvestMemory(input.userMessage, input.reply)) {
-    return { updated: false, body: current };
-  }
-  const hasAct = shouldVerifyMemory(input.parts);
-  const evidence = formatTurnEvidence(input.parts);
-  let verdict: MemoryVerdict | null = null;
-  if (hasAct) {
-    verdict = await verifyTurn({
-      dataDir: input.store.dataDir,
-      env: input.env,
-      userMessage: input.userMessage,
-      evidence,
-    });
-    if (!allowMemoryHarvest(true, verdict)) {
-      return { updated: false, body: current, skipped: verdict };
-    }
-  }
-  const turn = hasAct
-    ? `User: ${input.userMessage}\nObserved:\n${evidence}`
-    : `User: ${input.userMessage}\nAssistant: ${input.reply}`;
-  const extracted = await extractMemory({
+  return harvestMemoryCore({
     dataDir: input.store.dataDir,
     env: input.env,
     prefer: input.prefer,
     scope: "bot",
-    current,
-    turn,
+    current: input.store.readBotMemory(input.botId),
+    userMessage: input.userMessage,
+    replyText: input.reply,
+    nonActTurn: `User: ${input.userMessage}\nAssistant: ${input.reply}`,
+    parts: input.parts,
+    verified: input.verified,
+    write: (body) => input.store.writeBotMemory(input.botId, body),
   });
-  const next = applyMemoryUpdate(current, extracted);
-  if (next == null) return { updated: false, body: current };
-  return {
-    updated: true,
-    body: input.store.writeBotMemory(input.botId, stampMemoryUpdated(next)),
-  };
 }
 
 export function localMergeQuestMemory(
@@ -404,47 +435,24 @@ export async function harvestChannelMemory(input: {
   parts?: ChatPart[];
   env?: NodeJS.ProcessEnv;
   prefer?: ModelRef | null;
+  verified?: MemoryVerdict | null;
 }): Promise<{ updated: boolean; body: string; skipped?: MemoryVerdict }> {
-  const current = input.store.readChannelMemory(input.roomId);
   const lines = input.replies
     .map((item) => `@${item.handle || item.author}: ${item.body}`)
     .join("\n");
-  if (!shouldHarvestMemory(input.userMessage, lines)) {
-    return { updated: false, body: current };
-  }
-  const hasAct = shouldVerifyMemory(input.parts);
-  const evidence = formatTurnEvidence(input.parts);
-  if (hasAct) {
-    const verdict = await verifyTurn({
-      dataDir: input.store.dataDir,
-      env: input.env,
-      userMessage: input.userMessage,
-      evidence,
-    });
-    if (!allowMemoryHarvest(true, verdict)) {
-      return { updated: false, body: current, skipped: verdict };
-    }
-  }
-  const turn = hasAct
-    ? `User: ${input.userMessage}\nObserved:\n${evidence}`
-    : `User: ${input.userMessage}\n${lines}`;
-  const extracted = await extractMemory({
+  return harvestMemoryCore({
     dataDir: input.store.dataDir,
     env: input.env,
     prefer: input.prefer,
     scope: "channel",
-    current,
-    turn,
+    current: input.store.readChannelMemory(input.roomId),
+    userMessage: input.userMessage,
+    replyText: lines,
+    nonActTurn: `User: ${input.userMessage}\n${lines}`,
+    parts: input.parts,
+    verified: input.verified,
+    write: (body) => input.store.writeChannelMemory(input.roomId, body),
   });
-  const next = applyMemoryUpdate(current, extracted);
-  if (next == null) return { updated: false, body: current };
-  return {
-    updated: true,
-    body: input.store.writeChannelMemory(
-      input.roomId,
-      stampMemoryUpdated(next),
-    ),
-  };
 }
 
 export type TidyMemoryResult = {
@@ -505,7 +513,8 @@ export function parseTidyMemory(
 ): TidyMemoryResult | null {
   const rec = parseJsonObject(text);
   const bodyRaw = rec && typeof rec.body === "string" ? rec.body : rec ? "" : text;
-  const body = stampMemoryUpdated(stripFence(bodyRaw), now);
+  const cleaned = clipMemory(redactSecrets(stripFence(bodyRaw)));
+  const body = stampMemoryUpdated(cleaned, now);
   if (body.length < 8) return null;
   const plan = rec && typeof rec.plan === "string" ? rec.plan.trim() : "";
   const needs = rec ? stringList(rec.needs) : [];

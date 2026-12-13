@@ -116,6 +116,6 @@ test("splitBinaryFrame uses the 2-byte header length prefix", () => {
 
 test("tts timeout is a stream fuse, not a 5-minute LLM wall clock", () => {
   assert.equal(TTS_TIMEOUT_MS, 30_000);
-  const oauth = readFileSync(new URL("../src/oauth.ts", import.meta.url), "utf8");
+  const oauth = readFileSync(new URL("../src/oauth/complete.ts", import.meta.url), "utf8");
   assert.doesNotMatch(oauth, /LLM_ROUND_TIMEOUT_MS/);
 });

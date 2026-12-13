@@ -10,8 +10,8 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { StoreError } from "./store.ts";
-import { workspaceFromEnv } from "./harness.ts";
+import { StoreError } from "./errors.ts";
+import { workspaceFromEnv } from "./workspace.ts";
 
 const execFileAsync = promisify(execFile);
 const HOME = homedir();
