@@ -1,0 +1,262 @@
+{
+  "targetDurationSec": 180,
+  "interLinePauseSec": 0.25,
+  "sceneTailPauseSec": 0.55,
+  "scenes": [
+    {
+      "id": "scene-1",
+      "slug": "hook",
+      "sfx": [
+        { "name": "impact-bass-1", "offsetSec": 0.15, "volume": 0.34 },
+        { "name": "whoosh-short", "offsetSec": 1.1, "volume": 0.28 }
+      ],
+      "en": {
+        "kicker": "GUILD · v0.2.52",
+        "title": "Not another omniscient chat.",
+        "subtitle": "A local guild of named specialists running on your machine.",
+        "lines": [
+          "Stop opening another omniscient chat window that pretends to do everything at once.",
+          "Meet Guild: a local-first team of named specialists running on your own machine, in clear view.",
+          "With one command, every seat joins an open contract channel — and stays quiet until called."
+        ]
+      },
+      "zh-CN": {
+        "kicker": "GUILD · v0.2.52",
+        "title": "不再开一个什么都会的聊天窗。",
+        "subtitle": "跑在你自己机器上的本地冒险者公会。",
+        "lines": [
+          "不要再开一个什么都想包办的万能聊天窗，最后把上下文越聊越乱。",
+          "这就是 Guild：一套完全跑在你本机磁盘上的本地协作大厅，为每位角色立好明确的席位。",
+          "一行命令启动，不同专长的成员在同一个公开委托频道里各司其职，不点名绝不插嘴。"
+        ]
+      }
+    },
+    {
+      "id": "scene-2",
+      "slug": "problem-model",
+      "sfx": [
+        { "name": "whoosh", "offsetSec": 0.05, "volume": 0.28 },
+        { "name": "click-soft", "offsetSec": 3.5, "volume": 0.3 }
+      ],
+      "en": {
+        "kicker": "01 · THE MODEL",
+        "title": "Open contracts. Five specialist seats.",
+        "subtitle": "Channels hold the mission; seats keep distinct skills and tools.",
+        "lines": [
+          "Generic AI chats blur roles together: planning, coding, and operations collide in one endless scroll.",
+          "Guild splits responsibility cleanly. Every channel carries a shared Channel.md briefing.",
+          "Around it sit five dedicated seats — Infra, Project Manager, RD, Design, and Marketing."
+        ]
+      },
+      "zh-CN": {
+        "kicker": "01 · 协作模型",
+        "title": "公开委托频道，五个明确席位。",
+        "subtitle": "频道承载任务契约，席位隔离工具与人格。",
+        "lines": [
+          "普通 AI 对话把规划、写代码和运维混在同一个窗口里，越到后面越容易失焦。",
+          "Guild 用频道与席位把边界划清。每个频道自带一份共用的 Channel.md 任务简报。",
+          "频道旁编列五位固定席位：基建、项目经理、研发、美术设计与营销，各自拥有专属工具目录。"
+        ]
+      }
+    },
+    {
+      "id": "scene-3",
+      "slug": "live-hall",
+      "sfx": [
+        { "name": "typing", "offsetSec": 0.2, "volume": 0.3 },
+        { "name": "pop", "offsetSec": 2.4, "volume": 0.32 },
+        { "name": "notification", "offsetSec": 6.5, "volume": 0.28 },
+        { "name": "click", "offsetSec": 10.5, "volume": 0.3 }
+      ],
+      "en": {
+        "kicker": "02 · THE HALL :7420",
+        "title": "@mention the exact seat you want.",
+        "subtitle": "Only the seat you call answers — zero pile-on.",
+        "lines": [
+          "In the hall at 127.0.0.1:7420, typing @pm triggers only the Project Manager.",
+          "No chorus of unwanted replies. PM stays crisp, states priorities, and protects the deadline.",
+          "Need codebase facts next? Mention @rd to inspect the workspace on disk without starting unrelated work."
+        ]
+      },
+      "zh-CN": {
+        "kicker": "02 · 本机大厅 :7420",
+        "title": "用 @mention 精准点名你要的那一席。",
+        "subtitle": "叫谁谁回应，没有全员抢答。",
+        "lines": [
+          "打开 7420 端口上的本地大厅，当你输入 @pm 提问时，只有项目经理这一席会被唤醒。",
+          "其余席位保持安静，PM 会紧扣频道委托给出优先级、截止线与可执行决策。",
+          "需要核对代码仓库时，再点名 @rd 查看磁盘现状，他只读不乱改，精准交出事实清单。"
+        ]
+      }
+    },
+    {
+      "id": "scene-4",
+      "slug": "soul-memory",
+      "sfx": [
+        { "name": "typing", "offsetSec": 0.4, "volume": 0.3 },
+        { "name": "chime", "offsetSec": 5.2, "volume": 0.32 }
+      ],
+      "en": {
+        "kicker": "03 · SOUL & MEMORY",
+        "title": "Editable voice. Verified long-term memory.",
+        "subtitle": "SOUL.md shapes tone live; tool turns verify before MEMORY.md saves.",
+        "lines": [
+          "Each adventurer has a plain Markdown SOUL.md file right on disk.",
+          "Update PM's Voice rule — say, start every answer with Ship it — and the tone changes on the very next turn.",
+          "And whenever a seat runs shell or browser tools, Guild verifies the outcome before writing to MEMORY.md."
+        ]
+      },
+      "zh-CN": {
+        "kicker": "03 · SOUL 与记忆",
+        "title": "可实时编辑的声线，经验证才落盘的记忆。",
+        "subtitle": "修改 SOUL.md 立即生效，跑过工具先校验再写入 MEMORY.md。",
+        "lines": [
+          "每位成员的性格与表达准则，都直接存放在你本地的 Markdown 文件 SOUL.md 里。",
+          "只要改写一句语气规则，下一回合点名提问，回复风格与输出格式立刻跟着切换。",
+          "更重要的是，凡是调用过工具的回合，必须经过结果核验，才会把经验沉淀进 MEMORY.md。"
+        ]
+      }
+    },
+    {
+      "id": "scene-5",
+      "slug": "master-waves",
+      "sfx": [
+        { "name": "whoosh-short", "offsetSec": 0.15, "volume": 0.28 },
+        { "name": "ping", "offsetSec": 5.0, "volume": 0.3 }
+      ],
+      "en": {
+        "kicker": "04 · WAVES, NOT CHAOS",
+        "title": "Guild Master & staged wave dispatch.",
+        "subtitle": "Numbered lines run together; gated steps wait cleanly.",
+        "lines": [
+          "A Guild Master orchestrates channels, staffs new seats, and routes work while staying off every roster.",
+          "Mentioning a handle never hires someone uninvited. You control collaboration with explicit waves.",
+          "Numbered tasks run in parallel in wave one, while follow-up steps wait until the first wave finishes."
+        ]
+      },
+      "zh-CN": {
+        "kicker": "04 · 分波调度",
+        "title": "公会会长统御频道，按波次有序派工。",
+        "subtitle": "编号任务同波并行，关键节点完成后再推下一波。",
+        "lines": [
+          "新版公会会长专注于开设频道、配置席位与分派工作，自身不占任何据点编制名额。",
+          "普通点名不会擅自拉人入场，你可以用明确指令或广播控制协同节奏。",
+          "带有编号的指令会在第一波并行执行，标注完成后或最后的步骤则会严谨等待前序落定。"
+        ]
+      }
+    },
+    {
+      "id": "scene-6",
+      "slug": "branch-mobile",
+      "sfx": [
+        { "name": "pop", "offsetSec": 0.3, "volume": 0.3 },
+        { "name": "click-soft", "offsetSec": 4.8, "volume": 0.3 }
+      ],
+      "en": {
+        "kicker": "05 · BRANCH & /m AWAY",
+        "title": "Branch a quest. Steer from /m away.",
+        "subtitle": "Isolate side investigations cleanly, or check in from your phone.",
+        "lines": [
+          "Spin out a sub-quest from any message. The branch inherits the roster, Channel.md, and recent context.",
+          "Explore freely without cluttering the main hall; when you close, fold verified MEMORY.md back upstream.",
+          "Stepping away from your desk? Open /m on the same loopback hall to read, reply, steer, or stop turns."
+        ]
+      },
+      "zh-CN": {
+        "kicker": "05 · 支线分支与 /m 移动端",
+        "title": "从消息开支线，出门用 /m 随时掌舵。",
+        "subtitle": "子任务独立探索不污染主大厅，结案还能折叠回写记忆。",
+        "lines": [
+          "可以从任意一条消息直接开出支线，子频道自动继承编制作业、Channel.md 與最近上下文。",
+          "在支线里大胆试错，结案时可以选择把 MEMORY.md 总结折叠回主任务，删除则只留根部。",
+          "临时离开电脑，在局域网或手机打开 /m 移动视图，就能实时阅读进度、插话引导或中止回合。"
+        ]
+      }
+    },
+    {
+      "id": "scene-7",
+      "slug": "harness-mcp",
+      "sfx": [
+        { "name": "ping", "offsetSec": 0.3, "volume": 0.3 },
+        { "name": "click", "offsetSec": 5.5, "volume": 0.28 }
+      ],
+      "en": {
+        "kicker": "06 · UNDER THE HOOD",
+        "title": "One turn. One process. Live host MCP.",
+        "subtitle": "Bounded tool loops, lazy skills, and zero-import stdio bridges.",
+        "lines": [
+          "Under the hood, every turn flows cleanly from @handle through chatReply and HarnessService.turn to runAgentLoop.",
+          "Tool calls run through gateTool and Promise.all in parallel, while AbortSignal stops runaway runs immediately.",
+          "Your Claude, Cursor, and Codex stdio MCP servers work live without importing, alongside snapshot Chrome browsing."
+        ]
+      },
+      "zh-CN": {
+        "kicker": "06 · 核心引擎",
+        "title": "一回合，一条进程，直连本机 MCP。",
+        "subtitle": "有上限的工具循环、按需加载技能，以及免导入工具桥接。",
+        "lines": [
+          "核心引擎路径清晰可控：每一回合经由 chatReply 與 HarnessService 进入独立的执行循环。",
+          "工具调用先过安全闸门再并发执行；下达引导会在下一轮注入模型，按停止则立刻中断进程信号。",
+          "宿主里已配好的 Claude、Cursor 或 Codex MCP 服务免导入直接可用，浏览器工具还会自动隔离登录快照。"
+        ]
+      }
+    },
+    {
+      "id": "scene-8",
+      "slug": "models-cron-guards",
+      "sfx": [
+        { "name": "pop", "offsetSec": 0.25, "volume": 0.3 },
+        { "name": "chime", "offsetSec": 6.0, "volume": 0.3 }
+      ],
+      "en": {
+        "kicker": "07 · FREE, CRON & GUARDS",
+        "title": "Start without keys. Schedule & guard locally.",
+        "subtitle": "OpenCode Free out of the box, natural-language cron, strict local barriers.",
+        "lines": [
+          "No API key yet? OpenCode Free works on day one, and /settings lets you switch models and reasoning effort fast.",
+          "Schedule future turns with natural phrases like every 2h or in 30m, each with pause, resume, and test runs.",
+          "Meanwhile local guards block foreign Origins, hide secret JSON files from host browsing, and mask MCP env values."
+        ]
+      },
+      "zh-CN": {
+        "kicker": "07 · 零门槛模型、排程与护栏",
+        "title": "免密钥起步，自带排程与本地安全护栏。",
+        "subtitle": "开箱即用 OpenCode Free、口语化定时任务，以及严格的本地边界。",
+        "lines": [
+          "手边没有 API 密钥也能直接开始：默认接通 OpenCode Free，也可在设置页随时切换模型与推理深度。",
+          "想要定时巡检或延后执行？用每两小时或三十分钟后就能建单，支持暂停、恢复与直接测试回流。",
+          "本地护栏默认锁定 workspace 写入权限，拒绝跨站 Origin 请求，并隐藏敏感凭证与环境变量密钥值。"
+        ]
+      }
+    },
+    {
+      "id": "scene-9",
+      "slug": "cta-outro",
+      "sfx": [
+        { "name": "typing", "offsetSec": 0.3, "volume": 0.3 },
+        { "name": "impact-bass-2", "offsetSec": 3.8, "volume": 0.32 },
+        { "name": "chime", "offsetSec": 7.5, "volume": 0.3 }
+      ],
+      "en": {
+        "kicker": "08 · RUN LOCALLY",
+        "title": "Your disk. Your models. One line.",
+        "subtitle": "Node ≥ 22.19 · MIT open source · Ready in seconds.",
+        "lines": [
+          "No cloud lock-in, no SaaS seat fees, and no repo clone required to try it tonight.",
+          "Just run npx @kevin5251984/guild web in your terminal with Node 22.19 or newer.",
+          "Open 127.0.0.1:7420, assemble your guild on dark enamel, and @mention the seat you need."
+        ]
+      },
+      "zh-CN": {
+        "kicker": "08 · 本地启动",
+        "title": "你的磁盘，你的模型，一行启动。",
+        "subtitle": "Node ≥ 22.19 · MIT 开源协议 · 开箱即用。",
+        "lines": [
+          "不需要云端工作区订阅，也无需先克隆代码仓库，今晚就能在自己机器上跑起来。",
+          "只要装好 Node 22.19 以上环境，在终端执行一行 npx @kevin5251984/guild web。",
+          "打开本地 7420 端口的深色珐琅大厅，点名你真正需要的那一席，开始工作。"
+        ]
+      }
+    }
+  ]
+}
