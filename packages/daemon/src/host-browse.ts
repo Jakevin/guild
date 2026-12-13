@@ -52,7 +52,6 @@ const SECRET_GUILD_FILES = new Set([
   "oauth.json",
   "models.json",
   "mcp.json",
-  "freebuff.json",
   "commandcode.json",
   "commandcode-models.json",
 ]);
@@ -85,7 +84,6 @@ const SECRET_HOME_DIRS = [
   ".azure",
   join(".config", "gcloud"),
   join(".config", "gh"),
-  join(".config", "manicode"),
   join(".config", "google-chrome"),
   join(".config", "chromium"),
   join("Library", "Keychains"),
@@ -131,8 +129,6 @@ function isSecretPath(abs: string): boolean {
   const publicKey = lower.endsWith(".pub");
   for (const home of guildHomes()) {
     if (under(abs, join(home, "browser-profile"))) return true;
-    if (under(abs, join(home, "freebuff-profile"))) return true;
-    if (under(abs, join(home, "freebuff-scratch"))) return true;
     if (under(abs, home) && SECRET_GUILD_FILES.has(lower)) return true;
   }
   if (dirname(abs) === HOME && SECRET_HOME_FILES.has(lower)) return true;
@@ -159,8 +155,6 @@ function isGuildSecretFile(abs: string): boolean {
       root = canonicalPath(home);
     }
     if (under(abs, join(root, "browser-profile"))) return true;
-    if (under(abs, join(root, "freebuff-profile"))) return true;
-    if (under(abs, join(root, "freebuff-scratch"))) return true;
     if (under(abs, root) && SECRET_GUILD_FILES.has(lower)) return true;
   }
   return false;
@@ -187,7 +181,7 @@ export function realpathInside(file: string, root: string): string | null {
 /**
  * The attach picker browses `$HOME` on purpose, so /host/* is not confined to a
  * workspace. Secrets still have to stay shut: OAuth tokens, model keys, the MCP
- * store, the cloned browser profile, Freebuff Chat profile / `freebuff.json`,
+ * store, the cloned browser profile,
  * Command Code `commandcode.json` / `~/.commandcode`,
  * private keys, and the usual credential
  * dotfiles / folders (`.aws`, `.claude`, `.codex`, `.npmrc`, `.netrc`, …).

@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { LibraryKind, ModelRef } from "@guild/protocol";
 import { StoreError } from "../errors.ts";
-import { isFreebuffChatEnabled, stripWebBridgePicker } from "../freebuff-chat.ts";
 import type { HandlerExtras } from "../handlers/types.ts";
 import { publicModels } from "../llm.ts";
 import type { GuildStore } from "../store.ts";
@@ -210,21 +209,12 @@ export function strList(record: Record<string, unknown>, key: string): string[] 
   return [];
 }
 
-export function freebuffHttpDisabled(
-  extras: HandlerExtras,
-  env: NodeJS.ProcessEnv,
-): boolean {
-  return extras.freebuff === false || !isFreebuffChatEnabled(env);
-}
-
 export function modelsPayload(
   dataDir: string,
-  extras: HandlerExtras,
+  _extras: HandlerExtras,
   env: NodeJS.ProcessEnv,
 ) {
-  const body = publicModels(dataDir, env);
-  if (freebuffHttpDisabled(extras, env)) return stripWebBridgePicker(body);
-  return body;
+  return publicModels(dataDir, env);
 }
 
 export function extrasWithMentions(

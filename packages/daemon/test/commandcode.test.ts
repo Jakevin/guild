@@ -315,7 +315,7 @@ test("shownIds in models.json filters the hall picker; missing shown keeps the f
   }
 });
 
-test("settings hall copy: Command Code card, Connect, not a Freebuff web-bridge", () => {
+test("settings hall copy: Command Code card, Connect", () => {
   const settings = readPageBundle(
     fileURLToPath(new URL("../src/public/settings.html", import.meta.url)),
   );
@@ -335,7 +335,6 @@ test("settings hall copy: Command Code card, Connect, not a Freebuff web-bridge"
   assert.doesNotMatch(settings, /data-cc-shown/);
   assert.doesNotMatch(settings, /data-apply-model/);
   assert.doesNotMatch(settings, /saveCcShown/);
-  assert.doesNotMatch(settings, /kind === "commandcode"[^;]*web-bridge/);
   const i18n = readFileSync(
     fileURLToPath(new URL("../src/public/i18n.js", import.meta.url)),
     "utf8",

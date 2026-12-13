@@ -22,12 +22,6 @@ import {
   isFreeProvider,
 } from "../free-model.ts";
 import {
-  FREEBUFF_CHAT_DEFAULT_MODEL,
-  FREEBUFF_CHAT_PICKER_ID,
-  WEB_BRIDGE_PICKER_IDS,
-  sessionUsable,
-} from "../freebuff-chat.ts";
-import {
   listSubscriptions,
   storedAccessToken,
   subscriptionByPicker,
@@ -118,19 +112,6 @@ export function resolveLlm(
       : isKeylessProvider(id)
         ? OPENCODE_FREE_PROVIDER_ID
         : id;
-    if (WEB_BRIDGE_PICKER_IDS.has(id) || WEB_BRIDGE_PICKER_IDS.has(providerId)) {
-      if (!isChatRole(role)) return null;
-      if (callSite !== "selected") return null;
-      return {
-        providerId: FREEBUFF_CHAT_PICKER_ID,
-        model: modelId || FREEBUFF_CHAT_DEFAULT_MODEL,
-        baseUrl: "freebuff-chat",
-        apiKey: "session",
-        api: "openai-completions",
-        transport: "web-bridge",
-        sessionReady: sessionUsable(dataDir),
-      };
-    }
     if (isAntigravityProvider(id) || isAntigravityProvider(providerId)) {
       if (!isChatRole(role)) return null;
       if (!isAgyReady()) return null;

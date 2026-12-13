@@ -1,5 +1,4 @@
 export { refreshReasoningCatalog } from "./reasoning-catalog.ts";
-export { isWebBridgeTarget } from "./freebuff-chat.ts";
 export {
   AUX_ROLES,
   type PublicProvider,

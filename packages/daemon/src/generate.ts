@@ -7,11 +7,7 @@ import {
   type HistoryItem,
 } from "./compact.ts";
 import { MEMORY_INJECT_CAP, MEMORY_LIVE_TASK_NOTE } from "./memory.ts";
-import { isWebBridgeTarget, llmComplete, resolveLlm } from "./llm.ts";
-import {
-  withFreebuffToolSystem,
-  type FreebuffLeaseParts,
-} from "./freebuff-chat.ts";
+import { llmComplete, resolveLlm } from "./llm.ts";
 import { policyFor, type Sandbox } from "./harness.ts";
 import { listMcpToolRefs, type McpToolRef } from "./mcp.ts";
 import { CHANNEL_ROSTER_CAP, StoreError } from "./store.ts";
@@ -698,26 +694,12 @@ async function tryChatLlm(
     ].filter(Boolean);
     if (extra.length) system = `${system}\n\n${extra.join("\n")}`;
   }
-  const webBridge = Boolean(peek && isWebBridgeTarget(peek));
   const policy = policyFor(env, {
     sandbox: input.sandbox,
     workspace: input.workspace,
     position: input.position,
   });
   const mcpTools = input.mcpTools ?? (await listMcpToolRefs(dataDir));
-  if (webBridge) {
-    system = withFreebuffToolSystem(system, {
-      skills: turnSkills,
-      subagents: input.subagents ?? [],
-      mcpTools,
-      allowWrite: true,
-      spawnDepth: 0,
-      cronRun: input.cronRun,
-      sandbox: policy.sandbox,
-      workspace: policy.workspace,
-      ...(input.main ? { main: true } : {}),
-    });
-  }
   const packed = await packHistory({
     system,
     history: input.history,
@@ -733,25 +715,6 @@ async function tryChatLlm(
     onProgress: input.onProgress,
     signal: input.signal,
   });
-  const lease: FreebuffLeaseParts = {
-    roomId: input.roomId,
-    botId: input.botId,
-    throughId: packed.checkpoint?.throughId ?? "none",
-    soul: input.soul,
-    agent: input.agent,
-    position: input.position,
-    skillIds: turnSkills.map((skill) => skill.slug || skill.name),
-    channelMd: input.channelMd ?? "",
-    botMemory: input.botMemory ?? "",
-    channelMemory: input.channelMemory ?? "",
-    userMessage: input.userMessage,
-    hallRules: input.main
-      ? MAIN_RULES
-      : input.whisper
-        ? WHISPER_RULES
-        : hallRulesFor(input.rosterHandles),
-    guildIndex: input.main ? input.guildIndex || "" : "",
-  };
   const result = await llmComplete({
     dataDir,
     env,
@@ -763,7 +726,6 @@ async function tryChatLlm(
     laneEffort: prefer?.reasoning ? undefined : effortForLane(lane),
     tools: true,
     skills: turnSkills,
-    lease,
     toolCtx: {
       skills: turnSkills,
       subagents: input.subagents ?? [],

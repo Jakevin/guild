@@ -13,7 +13,6 @@ export type TurnComplete = {
 export type HandlerExtras = {
   mcp?: boolean;
   oauth?: boolean;
-  freebuff?: boolean;
   harvest?: boolean;
   mcpTools?: McpToolRef[] | Promise<McpToolRef[]>;
   onTurnComplete?: (turn: TurnComplete) => void;

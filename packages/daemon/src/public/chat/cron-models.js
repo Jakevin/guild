@@ -495,7 +495,6 @@ function activeModelRef() {
 }
 function modelGlyph(kind, name) {
   const hay = String(name || "");
-  if (kind === "web-bridge") return { mark: "◌", tone: "" };
   if (kind === "commandcode") return { mark: "⌘", tone: "" };
   if (kind === "antigravity") return { mark: "✧", tone: "gemini" };
   if (/claude|anthropic/i.test(hay)) return { mark: "✶", tone: "claude" };

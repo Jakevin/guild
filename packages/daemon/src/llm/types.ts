@@ -30,8 +30,7 @@ export type LlmTarget = {
   api: LlmApi;
   headers?: Record<string, string>;
   accountId?: string;
-  transport?: "http" | "oauth" | "web-bridge" | "commandcode" | "antigravity";
-  sessionReady?: boolean;
+  transport?: "http" | "oauth" | "commandcode" | "antigravity";
   fetch?: typeof fetch;
 };
 

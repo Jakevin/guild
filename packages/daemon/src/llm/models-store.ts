@@ -18,7 +18,6 @@ import {
   freeProvider,
   isFreeProvider,
 } from "../free-model.ts";
-import { WEB_BRIDGE_PICKER_IDS } from "../freebuff-chat.ts";
 import { OAUTH_PICKER_IDS } from "../oauth.ts";
 import {
   OPENCODE_FREE_DEFAULT_MODEL,
@@ -376,9 +375,6 @@ function sanitizeModels(file: ModelsFile): ModelsFile {
   const memberRef = (ref: ModelRef | null | undefined): ModelRef | null => {
     if (!ref?.provider || !ref.model || ref.provider === GROUP_PROVIDER_ID) return null;
     if (OAUTH_PICKER_IDS.has(ref.provider) && oauthModels(ref.provider, ref.model)) {
-      return { provider: ref.provider, model: ref.model };
-    }
-    if (WEB_BRIDGE_PICKER_IDS.has(ref.provider) && Boolean(ref.model)) {
       return { provider: ref.provider, model: ref.model };
     }
     if (isCommandCodeProvider(ref.provider) && Boolean(ref.model)) {

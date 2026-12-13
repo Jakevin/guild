@@ -6,7 +6,6 @@ import {
   markCommandCodeGenerate,
 } from "../commandcode.ts";
 import { completeCommandCodeGenerate } from "../commandcode-generate.ts";
-import { formatFreebuffError, isWebBridgeTarget } from "../freebuff-chat.ts";
 import { runAgentLoop } from "../harness.ts";
 import { STREAM_IDLE_TIMEOUT_MS, withTransientRetries } from "../oauth.ts";
 import { isKeylessProvider, usesZenResponses } from "../opencode-free.ts";
@@ -305,13 +304,6 @@ export async function dispatchComplete(
   }
   if (target.transport === "commandcode") {
     return completeCommandCode(target, system, messages, temperature, tools, ctx, effort);
-  }
-  if (isWebBridgeTarget(target)) {
-    return {
-      text: formatFreebuffError("freebuff_unreachable_dispatch"),
-      traces: [],
-      thinking: "",
-    };
   }
   if (isKeylessProvider(target.providerId) && usesZenResponses(target.model)) {
     return tools

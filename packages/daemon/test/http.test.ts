@@ -17,13 +17,6 @@ import { listenGuildServer } from "../src/server.ts";
 import { healthPayload } from "../src/handlers.ts";
 import { handleRequest, isLocalAuthority, sameOrigin } from "../src/router.ts";
 import { DEFAULT_MODELS, writeModelsFile } from "../src/llm.ts";
-import {
-  formatFreebuffError,
-  FREEBUFF_PROGRESS_QUEUE,
-  FREEBUFF_PROGRESS_PASTE,
-  FREEBUFF_PROGRESS_SEND,
-  FREEBUFF_PROGRESS_WAIT,
-} from "../src/freebuff-chat.ts";
 import { OPENCODE_FREE_PROVIDER_ID } from "../src/opencode-free.ts";
 import { clipNavPreview, GuildStore } from "../src/store.ts";
 import { closeServer, listen as listenApp, tempHome as makeHome } from "./app.ts";
@@ -976,56 +969,10 @@ test("home is chat and studio is the roster", () => {
   assert.doesNotMatch(studio, />已安裝</);
 });
 
-test("Freebuff hall copy: error prefix, web-bridge glyph, README default stays OpenCode Free", () => {
-  const chat = readPageBundle(CHAT_HTML);
-  assert.match(chat, /function modelGlyph/);
-  assert.match(chat, /if \(kind === "web-bridge"\) return \{ mark: "◌"/);
-  assert.doesNotMatch(chat, /kind === "web-bridge"[^;]*mark:\s*"web"/);
-  assert.match(chat, /function liveFreebuffCopy/);
-  assert.match(chat, /function liveStatusLabel/);
-  assert.match(chat, /live\.freebuffWait/);
-  assert.match(chat, /live\.freebuffQueue/);
-  assert.match(chat, /live\.freebuffPaste/);
-  assert.match(chat, /live\.freebuffSend/);
-
-  const i18n = readFileSync(
-    fileURLToPath(new URL("../src/public/i18n.js", import.meta.url)),
-    "utf8",
-  );
-  assert.match(i18n, /\["live\.freebuffWait", "Freebuff：等待官方 session…"/);
-  assert.match(i18n, /\["live\.freebuffQueue", "Freebuff：排隊中…"/);
-  assert.match(i18n, /\["live\.freebuffPaste", "Freebuff：準備提示詞…"/);
-  assert.match(i18n, /\["live\.freebuffSend", "Freebuff：呼叫 SDK…"/);
-  assert.match(i18n, /error\.freebuff_login_required/);
-  assert.match(i18n, /error\.freebuff_busy/);
-  assert.match(i18n, /error\.freebuff_window_closed/);
-  assert.match(i18n, /settings\.freebuffChat/);
-  assert.match(i18n, /settings\.freebuffLoginHint/);
-  assert.equal(FREEBUFF_PROGRESS_WAIT, "Freebuff：等待官方 session…");
-  assert.equal(FREEBUFF_PROGRESS_QUEUE, "Freebuff：排隊中…");
-  assert.equal(FREEBUFF_PROGRESS_PASTE, "Freebuff：準備提示詞…");
-  assert.equal(FREEBUFF_PROGRESS_SEND, "Freebuff：呼叫 SDK…");
-
-  const login = formatFreebuffError("freebuff_login_required");
-  assert.match(login, /^模型請求失敗：Freebuff Chat: freebuff_login_required — /);
-  assert.equal(formatFreebuffError(login), login);
-  for (const code of [
-    "freebuff_busy",
-    "freebuff_window_closed",
-    "freebuff_login_required",
-    "freebuff_unreachable_dispatch",
-  ]) {
-    assert.match(
-      formatFreebuffError(code),
-      new RegExp(`^模型請求失敗：Freebuff Chat: ${code} — `),
-    );
-  }
-
+test("hall default stays OpenCode Free", () => {
   const readme = readFileSync(join(DAEMON_ROOT, "..", "..", "README.md"), "utf8");
   assert.match(readme, /npx @kevin5251984\/guild web/);
-  assert.doesNotMatch(readme, /default[^.]*Freebuff/i);
   assert.equal(DEFAULT_MODELS.default.provider, OPENCODE_FREE_PROVIDER_ID);
-  assert.notEqual(DEFAULT_MODELS.default.provider, "freebuff-chat");
 });
 
 test("skills add page is HTML", async () => {
@@ -1432,9 +1379,6 @@ test("models.json can add a Pi-style provider", async () => {
     const freePick = listedPicker.find((p) => p.id === "opencode-free");
     assert.equal(freePick?.kind, "keyless");
     assert.equal(freePick?.ready, true);
-    const webPick = listedPicker.find((p) => p.id === "freebuff-chat");
-    assert.equal(webPick?.kind, "web-bridge");
-    assert.notEqual(webPick?.kind, "web");
     const listedDefault = (listed.body as { default?: { provider: string } }).default;
     assert.equal(listedDefault?.provider, "opencode-free");
     const openai = body.providers.find((p) => p.id === "openai");

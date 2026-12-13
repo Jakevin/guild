@@ -61,7 +61,7 @@ Data: `GUILD_HOME` (default `~/.guild`). Rooms, messages, and trajectory live in
 - **The unit is a named adventurer:** Soul / Agent / Skill / Position, invoked with `@handle`.
 - Default roster of five: `@infra` `@pm` `@rd` `@design` `@marketing`. A roster, not a sortie — work still goes to one `@handle` at a time.
 - Hire more in Bot Studio (`/studio`). Skills are markdown; you can copy them from a local CLI. On the same form, ask the model to pick up to 8 skills for that seat; with no model wired it falls back to a local match.
-- Models you bring: OpenCode Free is the default keyless path (`opencode.ai`); you can also bring OpenAI, Anthropic, xAI, Ollama, OpenRouter — API key or OAuth (ChatGPT Codex, Claude Pro/Max, Grok, Copilot, OpenRouter, Kimi Code, Pi Radius). Command Code is an optional subscription picker (official Provider API; Go accounts fall back to `/alpha/generate`). Freebuff Chat is an optional chat-role picker (official free session); Guild still runs the tools.
+- Models you bring: OpenCode Free is the default keyless path (`opencode.ai`); you can also bring OpenAI, Anthropic, xAI, Ollama, OpenRouter — API key or OAuth (ChatGPT Codex, Claude Pro/Max, Grok, Copilot, OpenRouter, Kimi Code, Pi Radius). Command Code is an optional subscription picker (official Provider API; Go accounts fall back to `/alpha/generate`).
 
 ![Roster of five named adventurers.](docs/readme-roster-2026-08-29.png)
 
@@ -126,8 +126,6 @@ Files: `packages/daemon/src/harness.ts` (loop, gate, policy) · `generate.ts` (s
 ## Current limits
 
 **OpenCode Free routes prompts to `opencode.ai` by default when no API key is set.** If you do not configure an API key or OAuth subscription, Guild defaults to OpenCode Free (`https://opencode.ai/zen/v1`). Prompts, system instructions, and chat context leave your machine and are processed by `opencode.ai`. To keep inference local, connect Ollama in `/settings`. Details: [SECURITY.md](./SECURITY.md).
-
-**Freebuff Chat credentials stay local.** Official device login (`~/.config/manicode/credentials.json`) wins; with no login, a `CODEBUFF_API_KEY` from your environment is the fallback. Either way the token only signs SDK requests to Codebuff — the remote agent still cannot read, write, or run anything on your machine.
 
 **Default: `workspace_write` (`GUILD_SANDBOX` unset, unless the bot's POSITION.md has `sandbox:`).** `run` cwd is `GUILD_WORKSPACE` or this checkout. MCP / `browser` / `image_gen` are refused. `full_access` is opt-in (`GUILD_SANDBOX` or Position `sandbox: full_access`) and uses `$HOME` as `run` cwd. The gate only filters tool paths and cwd; it is not Seatbelt or Codex isolation. Details: [SECURITY.md](./SECURITY.md).
 

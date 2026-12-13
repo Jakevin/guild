@@ -1,11 +1,5 @@
 import type { AuxRole, ChatUsage, ModelRef } from "@guild/protocol";
 import { isFreeProvider, freeWireModel } from "../free-model.ts";
-import {
-  completeFreebuffChat,
-  formatFreebuffError,
-  isWebBridgeTarget,
-  type FreebuffLeaseParts,
-} from "../freebuff-chat.ts";
 import type { LoopBeat } from "../harness.ts";
 import {
   OAUTH_PICKER_IDS,
@@ -43,7 +37,6 @@ async function completeResolved(
     fast?: boolean;
     skills?: SkillRef[];
     toolCtx?: ToolContext;
-    lease?: FreebuffLeaseParts;
   },
   keyOverride?: string,
 ): Promise<{
@@ -79,29 +72,6 @@ async function completeResolved(
     resolveReasoning(target.providerId, target.model, target.baseUrl, stored),
     fast,
   );
-  if (isWebBridgeTarget(target)) {
-    try {
-      return await completeFreebuffChat({
-        dataDir: input.dataDir,
-        target,
-        system: input.system,
-        messages: input.messages,
-        toolCtx,
-        signal: toolCtx.signal,
-        lease: input.lease,
-      });
-    } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") throw error;
-      return {
-        text: formatFreebuffError(error),
-        provider: target.providerId,
-        model: target.model,
-        traces: toolCtx.traces ?? [],
-        thinking: "",
-        usage: { provider: target.providerId, model: target.model },
-      };
-    }
-  }
   if (OAUTH_PICKER_IDS.has(target.providerId)) {
     try {
       return await completeOAuth({
@@ -205,7 +175,6 @@ export async function llmComplete(input: {
   fast?: boolean;
   skills?: SkillRef[];
   toolCtx?: ToolContext;
-  lease?: FreebuffLeaseParts;
 }): Promise<LlmResult> {
   const env = input.env ?? process.env;
   const file = readModelsFile(input.dataDir);

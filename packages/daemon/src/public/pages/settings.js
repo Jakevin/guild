@@ -6,7 +6,6 @@ let data = {
   auxRoles: [],
   providers: [],
   subscriptions: [],
-  webBridges: [],
   picker: [],
   recent: [],
   groups: {},
@@ -14,7 +13,6 @@ let data = {
   active: null,
 };
 let pendingOauth = null;
-let pendingWeb = null;
 let auxRole = null;
 let keyTab = 0;
 let subTab = "";
@@ -119,19 +117,10 @@ function flash(kind, text) {
   el.className = kind;
   el.textContent = text;
 }
-function webBridgeError(code) {
-  if (!code) return "";
-  const key = "error." + String(code);
-  const msg = t(key);
-  return msg !== key ? msg : String(code);
-}
 function pickerGroups() {
   return data.picker || [];
 }
 function pickerLabel(p) {
-  if (p && p.kind === "web-bridge" && p.id === "freebuff-chat") {
-    return t("settings.freebuffChat");
-  }
   if (p && p.kind === "commandcode") return t("settings.commandCode");
   if (p && p.kind === "antigravity") return t("settings.antigravity");
   return (p && p.name) || (p && p.id) || "";
@@ -178,10 +167,7 @@ function updatePickerHint(psel) {
   if (!hint) return;
   const ref = currentRef();
   const group = pickerGroups().find((p) => p.id === (ref && ref.provider));
-  if (group && group.kind === "web-bridge") {
-    hint.hidden = false;
-    hint.textContent = t("settings.freebuffChatHint");
-  } else if (group && group.kind === "commandcode") {
+  if (group && group.kind === "commandcode") {
     hint.hidden = false;
     hint.textContent = t("settings.commandCodeHint");
   } else if (group && group.kind === "antigravity") {
@@ -359,34 +345,14 @@ function accountCard(s, kind) {
       '<button type="button" class="secondary" data-agy-sync>' +
       t("settings.sync") +
       "</button>";
-  } else if (kind === "web-bridge") {
-    const doctor =
-      '<button type="button" class="secondary" data-web-doctor="' +
-      id +
-      '">' +
-      t("settings.doctor") +
-      "</button>";
-    actions = s.connected || s.ready
-      ? '<button type="button" class="secondary" data-web-logout="' +
-        id +
-        '">' +
-        t("settings.logout") +
-        "</button>" +
-        doctor
-      : '<button type="button" data-web-login="' +
-        id +
-        '">' +
-        t("settings.connect") +
-        "</button>" +
-        doctor;
   } else {
     actions = s.connected || s.ready
       ? '<button type="button" class="secondary" data-logout="' + s.id + '">' + t("settings.logout") + "</button>"
       : '<button type="button" data-login="' + s.id + '">' + t("settings.connect") + "</button>";
   }
-  const title = kind === "web-bridge" ? t("settings.freebuffChat") : kind === "commandcode" ? t("settings.commandCode") : kind === "antigravity" ? t("settings.antigravity") : s.name;
-  const hint = kind === "web-bridge" ? t("settings.freebuffChatHint") : kind === "commandcode" ? t("settings.commandCodeHint") : kind === "antigravity" ? t("settings.antigravityHint") : (s.hint || "");
-  const loginHint = kind === "web-bridge" ? t("settings.freebuffLoginHint") : kind === "commandcode" ? t("settings.commandCodeLoginHint") : kind === "antigravity" ? t("settings.antigravityLoginHint") : (s.loginHint || "");
+  const title = kind === "commandcode" ? t("settings.commandCode") : kind === "antigravity" ? t("settings.antigravity") : s.name;
+  const hint = kind === "commandcode" ? t("settings.commandCodeHint") : kind === "antigravity" ? t("settings.antigravityHint") : (s.hint || "");
+  const loginHint = kind === "commandcode" ? t("settings.commandCodeLoginHint") : kind === "antigravity" ? t("settings.antigravityLoginHint") : (s.loginHint || "");
   const row =
     '<div class="account"><div class="account-copy"><strong>' +
     escapeHtml(title) +
@@ -405,8 +371,7 @@ function accountList() {
   return (data.subscriptions || [])
     .map((s) => ({ s: s, kind: "oauth" }))
     .concat(data.commandCode ? [{ s: data.commandCode, kind: "commandcode" }] : [])
-    .concat(data.antigravity ? [{ s: data.antigravity, kind: "antigravity" }] : [])
-    .concat((data.webBridges || []).map((s) => ({ s: s, kind: "web-bridge" })));
+    .concat(data.antigravity ? [{ s: data.antigravity, kind: "antigravity" }] : []);
 }
 function accountTabId(item) {
   if (!item) return "";
@@ -415,7 +380,6 @@ function accountTabId(item) {
   return item.s.pickerId || item.s.id || "";
 }
 function accountTabTitle(item) {
-  if (item.kind === "web-bridge") return t("settings.freebuffChat");
   if (item.kind === "commandcode") return t("settings.commandCode");
   if (item.kind === "antigravity") return t("settings.antigravity");
   return item.s.name || item.s.id || "";
@@ -1128,11 +1092,7 @@ async function load() {
 async function applyPicker(extra) {
   const ref = extra && extra.default ? extra.default : currentRef();
   if (ref && !groupReady(ref.provider)) {
-    const group = pickerGroups().find((p) => p.id === ref.provider);
-    flash(
-      "error",
-      t(group && group.kind === "web-bridge" ? "settings.connectFirst" : "settings.notReady"),
-    );
+    flash("error", t("settings.notReady"));
     return;
   }
   const res = await fetch("/settings/models", {
@@ -1362,50 +1322,6 @@ document.getElementById("accounts").addEventListener("click", async (event) => {
     await load();
     return;
   }
-  const webLogin = event.target.closest("[data-web-login]");
-  const webLogout = event.target.closest("[data-web-logout]");
-  const webDoctor = event.target.closest("[data-web-doctor]");
-  if (webLogin) {
-    const id = webLogin.getAttribute("data-web-login");
-    const res = await fetch("/settings/web/" + id + "/login", { method: "POST" });
-    const body = await res.json();
-    if (res.status === 409) { flash("error", webBridgeError(body.error) || t("error.freebuff_busy")); return; }
-    if (!res.ok) { flash("error", webBridgeError(body.error) || body.error || "login failed"); return; }
-    if (body.error) { flash("error", webBridgeError(body.error) || body.error); return; }
-    if (body.connected || body.ready) {
-      pendingWeb = null;
-      document.getElementById("oauth-panel").hidden = true;
-      flash("health", t("settings.connectedId", { id: id }));
-      await load();
-      return;
-    }
-    if (body.loginUrl) {
-      window.open(body.loginUrl, "_blank", "noopener");
-      showOauthPanel({ verificationUri: body.loginUrl, flow: "device" });
-    }
-    pendingWeb = id;
-    flash("muted", t("settings.webLoginOpened"));
-    pollWeb(id);
-    return;
-  }
-  if (webLogout) {
-    await fetch("/settings/web/" + webLogout.getAttribute("data-web-logout") + "/logout", { method: "POST" });
-    pendingWeb = null;
-    await load();
-    return;
-  }
-  if (webDoctor) {
-    const id = webDoctor.getAttribute("data-web-doctor");
-    const res = await fetch("/settings/web/" + id + "/doctor", { method: "POST" });
-    const body = await res.json();
-    if (res.status === 409) { flash("error", webBridgeError(body.error) || t("error.freebuff_busy")); return; }
-    if (!res.ok) { flash("error", webBridgeError(body.error) || body.error || "doctor failed"); return; }
-    const failed = (body.failed || []).join(", ");
-    if (body.ok) flash("health", t("settings.probeOk"));
-    else flash("error", failed ? t("settings.freebuffDoctorFail", { names: failed }) : (webBridgeError(body.code || body.error) || t("settings.probeFail")));
-    await load();
-    return;
-  }
   const login = event.target.closest("[data-login]");
   const logout = event.target.closest("[data-logout]");
   if (login) {
@@ -1439,7 +1355,6 @@ function showOauthPanel(body) {
   document.getElementById("paste-code").value = "";
 }
 let oauthPollTimer = null;
-let webPollTimer = null;
 async function poll(id) {
   if (pendingOauth !== id) return;
   const res = await fetch("/settings/oauth/" + id + "/poll", { method: "POST" });
@@ -1459,38 +1374,6 @@ async function poll(id) {
   if (body.pending && pendingOauth === id) {
     clearTimeout(oauthPollTimer);
     oauthPollTimer = setTimeout(() => poll(id), 3000);
-  }
-}
-async function pollWeb(id) {
-  if (pendingWeb !== id) return;
-  const res = await fetch("/settings/web/" + id + "/poll", { method: "POST" });
-  const body = await res.json();
-  if (!res.ok) {
-    flash("error", webBridgeError(body.error) || body.error || "poll failed");
-    return;
-  }
-  if (body.connected || body.ready) {
-    pendingWeb = null;
-    document.getElementById("oauth-panel").hidden = true;
-    flash("health", t("settings.connectedId", { id: id }));
-    await load();
-    return;
-  }
-  if (body.error && body.error !== "freebuff_busy") {
-    if (
-      (body.pending || pendingWeb === id) &&
-      (body.error === "freebuff_login_required" || body.error === "freebuff_ui_drift")
-    ) {
-      clearTimeout(webPollTimer);
-      webPollTimer = setTimeout(() => pollWeb(id), 3000);
-      return;
-    }
-    flash("error", webBridgeError(body.error) || body.error);
-    return;
-  }
-  if ((body.pending || pendingWeb === id) && pendingWeb === id) {
-    clearTimeout(webPollTimer);
-    webPollTimer = setTimeout(() => pollWeb(id), 3000);
   }
 }
 document.getElementById("paste-go").addEventListener("click", async () => {

@@ -61,7 +61,7 @@ pnpm dev
 - **単位は名のある冒険者：** Soul / Agent / Skill / Position。`@handle` で呼ぶ。
 - 既定の五人はロスター（出撃パーティーではない）：`@infra` `@pm` `@rd` `@design` `@marketing`。仕事はいつも一人の `@handle` へ。
 - Bot Studio（`/studio`）で迎える。スキルは markdown。ローカル CLI からコピーできる。同じフォームで、その席のスキルをモデルに選ばせられる（最大 8 件）。モデル未接続ならローカルの照合に落ちる。
-- モデル：OpenCode Free が既定のキーレス経路（`opencode.ai`）。自前の OpenAI、Anthropic、xAI、Ollama、OpenRouter も接続可能 — API key または OAuth（ChatGPT Codex、Claude Pro/Max、Grok、Copilot、OpenRouter、Kimi Code、Pi Radius）。Command Code は任意のサブスクリプション（公式 Provider API。Go アカウントは `/alpha/generate` に落ちる）。Freebuff Chat は任意の chat-role ピッカー（公式無料 session）。ツールは Guild が実行する。
+- モデル：OpenCode Free が既定のキーレス経路（`opencode.ai`）。自前の OpenAI、Anthropic、xAI、Ollama、OpenRouter も接続可能 — API key または OAuth（ChatGPT Codex、Claude Pro/Max、Grok、Copilot、OpenRouter、Kimi Code、Pi Radius）。Command Code は任意のサブスクリプション（公式 Provider API。Go アカウントは `/alpha/generate` に落ちる）。
 
 ![ロスター：名前のある五人の冒険者。](docs/readme-roster-2026-08-29.png)
 
@@ -126,8 +126,6 @@ pnpm dev
 ## いまの限界
 
 **OpenCode Free は API Key 未設定時にプロンプトを `opencode.ai` へ送信します。** API key や OAuth サブスクを設定しない場合、Guild は既定で OpenCode Free（`https://opencode.ai/zen/v1`）を使用します。プロンプト・system 指示・会話コンテキストはマシン外に出て `opencode.ai` で処理されます。完全ローカル運用には `/settings` で Ollama を接続してください。詳細：[SECURITY.md](./SECURITY.md)。
-
-**Freebuff Chat の資格情報はローカルに留まる。** 公式デバイスログイン（`~/.config/manicode/credentials.json`）を優先する。ログインが無ければ環境変数 `CODEBUFF_API_KEY` がフォールバック。どちらでも token は Codebuff への SDK リクエストの署名だけに使い、リモート agent はあなたのマシンを read / write / run できない。
 
 **既定：`workspace_write`（`GUILD_SANDBOX` 未設定。POSITION.md に `sandbox:` があればそちら）。** `run` の cwd は `GUILD_WORKSPACE` またはこの checkout。MCP / `browser` / `image_gen` は拒否。`full_access` はオプトイン（`GUILD_SANDBOX` または Position `sandbox: full_access`）で、そのとき `run` cwd は `$HOME`。ゲートはツールのパスと cwd を絞るだけで、Seatbelt や Codex isolation ではありません。詳細：[SECURITY.md](./SECURITY.md)。
 

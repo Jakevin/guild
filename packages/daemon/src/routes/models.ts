@@ -12,13 +12,6 @@ import {
   startCommandCodeLogin,
 } from "../commandcode-login.ts";
 import {
-  doctorFreebuff,
-  freebuffWebStatus,
-  logoutFreebuff,
-  pollFreebuffLogin,
-  startFreebuffLogin,
-} from "../freebuff-bridge.ts";
-import {
   mergeModelsFile,
   refreshClinePassCatalog,
   refreshOpenCodeFreeCatalog,
@@ -37,7 +30,6 @@ import {
 } from "../oauth.ts";
 import {
   asRecord,
-  freebuffHttpDisabled,
   json,
   modelsPayload,
   readJson,
@@ -156,47 +148,6 @@ export async function handleModelRoutes(ctx: RouteContext): Promise<boolean> {
       return true;
     }
     json(res, 200, await logoutOAuth(store.dataDir, decodeURIComponent(oauthLogout[1])));
-    return true;
-  }
-
-  if (method === "GET" && path === "/settings/web") {
-    if (freebuffHttpDisabled(extras, env)) {
-      json(res, 200, { bridges: [] });
-      return true;
-    }
-    json(res, 200, { bridges: [freebuffWebStatus(store.dataDir)] });
-    return true;
-  }
-  if (method === "POST" && path === "/settings/web/freebuff-chat/login") {
-    if (freebuffHttpDisabled(extras, env)) {
-      json(res, 503, { error: "freebuff_disabled" });
-      return true;
-    }
-    json(res, 200, await startFreebuffLogin(store.dataDir));
-    return true;
-  }
-  if (method === "POST" && path === "/settings/web/freebuff-chat/poll") {
-    if (freebuffHttpDisabled(extras, env)) {
-      json(res, 503, { error: "freebuff_disabled" });
-      return true;
-    }
-    json(res, 200, await pollFreebuffLogin(store.dataDir));
-    return true;
-  }
-  if (method === "POST" && path === "/settings/web/freebuff-chat/logout") {
-    if (freebuffHttpDisabled(extras, env)) {
-      json(res, 503, { error: "freebuff_disabled" });
-      return true;
-    }
-    json(res, 200, await logoutFreebuff(store.dataDir));
-    return true;
-  }
-  if (method === "POST" && path === "/settings/web/freebuff-chat/doctor") {
-    if (freebuffHttpDisabled(extras, env)) {
-      json(res, 503, { error: "freebuff_disabled" });
-      return true;
-    }
-    json(res, 200, await doctorFreebuff(store.dataDir));
     return true;
   }
 

@@ -249,7 +249,7 @@ function usableJevKey(apiKey: string, transport?: string): boolean {
   if (!apiKey || apiKey === "oauth" || apiKey === "session" || apiKey === "agy") {
     return false;
   }
-  return transport !== "oauth" && transport !== "web-bridge" && transport !== "antigravity";
+  return transport !== "oauth" && transport !== "antigravity";
 }
 
 export async function jevNudgeContinue(input: {

@@ -270,38 +270,13 @@
           if (name === "list") return t("list");
           return name || "";
         }
-        function liveFreebuffCopy(text) {
-          const raw = String(text || "").trim();
-          if (!raw) return "";
-          const zh = (I18N && I18N["zh-Hant"]) || {};
-          const en = (I18N && I18N.en) || {};
-          const keys = [
-            "live.freebuffWait",
-            "live.freebuffQueue",
-            "live.freebuffPaste",
-            "live.freebuffSend",
-          ];
-          for (const key of keys) {
-            if (raw === zh[key] || raw === en[key] || raw === t(key)) return t(key);
-          }
-          return "";
-        }
         function liveStatusLabel(live) {
           if (live && live.grant === "computer") return t("live.computer");
           if (live && live.paused) return t("live.paused");
-          const mapped = liveFreebuffCopy(live && live.thinking);
-          if (mapped) return mapped;
-          const steps = (live && live.steps) || [];
-          for (let i = 0; i < steps.length; i++) {
-            const hit = liveFreebuffCopy(steps[i] && steps[i].detail);
-            if (hit) return hit;
-          }
           return t("deepDiving");
         }
         function liveStepsHtml(steps) {
-          const rows = (steps || [])
-            .slice(-5)
-            .filter((step) => !(step.name === "think" && liveFreebuffCopy(step.detail)));
+          const rows = (steps || []).slice(-5);
           if (!rows.length) return "";
           return (
             '<ul class="live-steps">' +

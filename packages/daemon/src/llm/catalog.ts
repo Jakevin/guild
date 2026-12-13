@@ -9,15 +9,6 @@ import { COMMANDCODE_PICKER_ID, commandCodeStatus } from "../commandcode.ts";
 import { StoreError } from "../errors.ts";
 import { isFreeProvider } from "../free-model.ts";
 import { readFreeScan, summarizeFreeScan } from "../free-scan.ts";
-import {
-  FREEBUFF_CHAT_HINT,
-  FREEBUFF_CHAT_LOGIN_HINT,
-  FREEBUFF_CHAT_PICKER_ID,
-  isWebBridgeTarget,
-  liveOrFloorModels,
-  readFreebuffState,
-  sessionUsable,
-} from "../freebuff-chat.ts";
 import { listSubscriptions } from "../oauth.ts";
 import {
   OPENCODE_FREE_PROVIDER_ID,
@@ -157,32 +148,8 @@ export function publicModels(dataDir: string, env: NodeJS.ProcessEnv = process.e
       models: filterShownModels(catalog, shownIds),
     };
   });
-  const freebuffReady = sessionUsable(dataDir);
-  const freebuffState = readFreebuffState(dataDir);
-  const freebuffModels = attachReasoning(
-    FREEBUFF_CHAT_PICKER_ID,
-    liveOrFloorModels(dataDir),
-  );
   const commandCode = commandCodeStatus(dataDir, env);
   const antigravity = antigravityStatus(dataDir);
-  const freebuffShown = shownIdsOf(file, FREEBUFF_CHAT_PICKER_ID);
-  const webBridges = [
-    {
-      id: FREEBUFF_CHAT_PICKER_ID,
-      pickerId: FREEBUFF_CHAT_PICKER_ID,
-      name: "Freebuff Chat",
-      hint: FREEBUFF_CHAT_HINT,
-      loginHint: FREEBUFF_CHAT_LOGIN_HINT,
-      kind: "web-bridge" as const,
-      connected: freebuffReady,
-      pending: Boolean(freebuffState.pending) && !freebuffReady,
-      ready: freebuffReady,
-      accessTier: freebuffState.accessTier,
-      catalog: freebuffModels,
-      shownIds: freebuffShown,
-      models: filterShownModels(freebuffModels, freebuffShown),
-    },
-  ];
   const picker = [
     ...providers.map((p) => ({
       id: p.id,
@@ -223,13 +190,6 @@ export function publicModels(dataDir: string, env: NodeJS.ProcessEnv = process.e
         shownIdsOf(file, ANTIGRAVITY_PICKER_ID),
       ),
     },
-    {
-      id: FREEBUFF_CHAT_PICKER_ID,
-      name: "Freebuff Chat",
-      kind: "web-bridge" as const,
-      ready: freebuffReady,
-      models: filterShownModels(freebuffModels, freebuffShown),
-    },
     ...groupPicker(file),
   ];
   return {
@@ -251,7 +211,6 @@ export function publicModels(dataDir: string, env: NodeJS.ProcessEnv = process.e
       shownIds: shownIdsOf(file, ANTIGRAVITY_PICKER_ID),
       models: filterShownModels(antigravity.catalog, shownIdsOf(file, ANTIGRAVITY_PICKER_ID)),
     },
-    webBridges,
     picker,
     groups: file.groups ?? {},
     freeScan: summarizeFreeScan(readFreeScan(dataDir)),
@@ -259,9 +218,7 @@ export function publicModels(dataDir: string, env: NodeJS.ProcessEnv = process.e
       ? {
           provider: target.providerId,
           model: target.model,
-          ready: isWebBridgeTarget(target)
-            ? Boolean(target.sessionReady)
-            : true,
+          ready: true,
         }
       : null,
   };

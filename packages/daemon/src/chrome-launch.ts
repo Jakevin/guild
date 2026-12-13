@@ -239,7 +239,7 @@ export async function attachPage(sess: ChromeSession): Promise<void> {
 
 export async function launchChromium(userDataDir: string): Promise<ChromeSession> {
   const bin = chromeBinary();
-  if (!bin) throw new Error("freebuff_no_browser");
+  if (!bin) throw new Error("no_browser");
   const port = await freePort();
   const args = chromeLaunchArgs(port, userDataDir);
   const proc = spawn(bin, args, {

@@ -61,7 +61,7 @@ pnpm dev
 - **單位是有名字的冒險者：** Soul / Agent / Skill / Position，用 `@handle` 叫。
 - 預設小隊五席——是編制，不是出征：`@infra` `@pm` `@rd` `@design` `@marketing`。出活仍點名一人。
 - 在 Bot Studio（`/studio`）招人。技能是 markdown；可從本機 CLI 拷進來。同一張表單也能叫模型替這席挑技能，上限 8 項；沒接模型時退回本機比對。
-- 模型：OpenCode Free 為預設免金鑰通道（`opencode.ai`）；亦可自行接入 OpenAI、Anthropic、xAI、Ollama、OpenRouter — API key 或 OAuth（ChatGPT Codex、Claude Pro/Max、Grok、Copilot、OpenRouter、Kimi Code、Pi Radius）。Command Code 是可選的訂閱分頁（官方 Provider API；Go 帳號落到 `/alpha/generate`）。Freebuff Chat 是可選的 chat-role 分頁（官方免費 session）；工具仍由 Guild 執行。
+- 模型：OpenCode Free 為預設免金鑰通道（`opencode.ai`）；亦可自行接入 OpenAI、Anthropic、xAI、Ollama、OpenRouter — API key 或 OAuth（ChatGPT Codex、Claude Pro/Max、Grok、Copilot、OpenRouter、Kimi Code、Pi Radius）。Command Code 是可選的訂閱分頁（官方 Provider API；Go 帳號落到 `/alpha/generate`）。
 
 ![編制：五位有名字的冒險者。](docs/readme-roster-2026-08-29.png)
 
@@ -126,8 +126,6 @@ pnpm dev
 ## 現況限制
 
 **OpenCode Free 在未設 API Key 時預設將提示詞送往 `opencode.ai`。** 若未設定 API key 或 OAuth 訂閱，Guild 預設走 OpenCode Free（`https://opencode.ai/zen/v1`）。提示詞、system 指令與對話上下文會離開本機並由 `opencode.ai` 處理。如需完全本地推論，請在 `/settings` 連接 Ollama。細節：[SECURITY.md](./SECURITY.md)。
-
-**Freebuff Chat 的憑證留在本機。** 官方裝置登入（`~/.config/manicode/credentials.json`）優先；沒有登入時，環境變數 `CODEBUFF_API_KEY` 是備援。無論哪條，token 只用來簽 SDK 對 Codebuff 的請求——遠端 agent 仍不能讀、寫、跑你機器上的任何東西。
 
 **預設：`workspace_write`（`GUILD_SANDBOX` 未設，除非該 bot 的 POSITION.md 有 `sandbox:`）。** `run` 的 cwd 是 `GUILD_WORKSPACE` 或本 checkout。MCP / `browser` / `image_gen` 會被拒。`full_access` 要自己開（`GUILD_SANDBOX` 或 Position `sandbox: full_access`），那時 `run` cwd 才是 `$HOME`。閘門只濾工具路徑與 cwd，不是 Seatbelt 亦非 Codex isolation。細節：[SECURITY.md](./SECURITY.md)。
 
