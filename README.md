@@ -1,12 +1,12 @@
-<p align="left"><img src="docs/logo/B-g-monogram.svg" width="128" height="128" alt="Guild"></p>
+<p align="left"><img src="docs/logo/B-g-monogram.svg" width="96" height="96" alt="Guild"></p>
 
 # Guild
 
-[English](README.md) · [中文](README.zh.md) · [日本語](README.ja.md)
+[English](README.md) · [繁體中文](README.zh.md) · [日本語](README.ja.md)
 
-**A local guild of adventurers. @mention the one you actually want. Not another omniscient chat.**
+**A local-first guild of named specialists. `@mention` the exact seat you want — not another omniscient chat window.**
 
-Local-first. Your files. Your models.
+Local disk. Local daemon (`127.0.0.1:7420`). Your files and your models.
 
 ![Local AI Guild. @mention the right one.](docs/readme-cover-en.png)
 
@@ -14,15 +14,18 @@ Local-first. Your files. Your models.
 
 ## Open the hall
 
-Need [Node](https://nodejs.org) ≥ 22.19. One line, no clone:
+Requires [Node](https://nodejs.org) ≥ 22.19. One command, no clone:
 
 ```bash
 npx @kevin5251984/guild web
 ```
 
-Open [http://127.0.0.1:7420](http://127.0.0.1:7420). `--port` moves the port; `--no-open` keeps the browser shut.
+Opens [http://127.0.0.1:7420](http://127.0.0.1:7420) (`--port <n>` changes the port; `--no-open` keeps your browser closed).
 
-Reading or changing the code — checkout with [pnpm](https://pnpm.io) 10.x:
+- **Static interactive preview** (no model, no tools): [jakevin.github.io/guild](https://jakevin.github.io/guild/)
+- **3-minute video walkthroughs**: [English (1080p MP4)](https://github.com/Jakevin/guild/releases/download/v0.2.52/guild-intro-en.mp4) · [简体中文 (1080p MP4)](https://github.com/Jakevin/guild/releases/download/v0.2.52/guild-intro-zh-cn.mp4)
+
+Contributing or reading the source? Check out with [pnpm](https://pnpm.io) 10.x:
 
 ```bash
 pnpm i
@@ -30,63 +33,80 @@ pnpm test
 pnpm dev
 ```
 
-Fixture preview (no model, no tools): [jakevin.github.io/guild](https://jakevin.github.io/guild/).
+### First three moves
 
-1. **Models** (`/settings`) — **first click.** Guild ships with OpenCode Free by default (prompts route keyless to `opencode.ai`), or you can connect your own subscription (OAuth) or paste an API key, then Apply a default. Without a ready model Guild cannot think or run tools. Do not `@mention` yet.
-2. Open a channel — a contract. Write `Channel.md` if the hall has a job.
-3. `@pm` to scope, `@rd` to look at code. Put the `@handle` at the **start of a line** — that is the assignment. They also answer when you reply to them; name nobody and the last adventurer who spoke continues. `@channel` pings the whole roster — usually the wrong move.
+1. **Models (`/settings`)** — Guild ships with **OpenCode Free** wired by default (keyless prompts route to `opencode.ai`), or connect your own OAuth subscription / API key / local CLI and save a default. Without a ready model, seats cannot think or call tools.
+2. **Open a channel** — Treat each channel as an open contract and put shared mission scope in `Channel.md`.
+3. **Call one seat** — Start a line with `@pm` to lock scope or `@rd` to inspect the workspace. Replying directly to a message targets that seat automatically; leave out `@handle` and the last speaker continues. Avoid `@channel` unless you intentionally want the whole roster at once.
 
-Data: `GUILD_HOME` (default `~/.guild`). Rooms, messages, and trajectory live in `guild.sqlite` (WAL). Souls / skills / MEMORY.md stay files. Not a cloud account. `guildd` is a Cordis 4 app; plugin composition lives in `packages/daemon/cordis.yml`. `GUILD_*` env vars still win over YAML.
+**Where state lives:** `GUILD_HOME` defaults to `~/.guild`. Rooms, threads, and execution trajectories are stored in `guild.sqlite` (WAL mode), while `SOUL.md`, `AGENT.md`, `POSITION.md`, skills, and verified `MEMORY.md` stay plain Markdown files on disk. The daemon (`guildd`) runs as a Cordis 4 app configured by `packages/daemon/cordis.yml` (`GUILD_*` environment variables take precedence).
+
+---
+
+## Why Guild
+
+| Aspect | Typical single-window chat | Guild (`:7420`) |
+|---|---|---|
+| **Roles** | One overloaded context juggling planning, code, and ops | Named seats (`@infra`, `@pm`, `@rd`, `@design`, `@marketing`) with isolated skills & tools |
+| **Turns** | Unstructured free-for-all | Targeted `@handle`, staged parallel waves, completion gates, and 1:1 handoff briefs |
+| **Memory** | Unchecked chat history drift | Verified before saving to `MEMORY.md` when tools ran; `Channel.md` holds contract truth |
+| **Isolation** | One giant thread | Branch a sub-quest from any message, or test seats in zero-memory incognito whispers |
+| **Runtime** | Cloud SaaS lock-in | Loopback Node daemon + local stdio MCP + isolated Chrome profile snapshot |
 
 ![The hall: channels, roster, and a live thread.](docs/readme-hall-2026-08-29.png)
 
-## Run the hall
+---
 
-**Who answers.** Each quest keeps a **派工 list**. A mention appends a work record; finishing this turn drops that seat. Numbered items in one message (`1. @design` / `2. @marketing`) share a wave and run together. `完成後` / `最後` / `再交 @infra` append later waves and wait. A bot `@handle` files that spec in a 1:1 **交辦** so the next seat works from the brief, not the whole log — you do not press a button. Line-start `@handle` is not the only way on. Name nobody and the last adventurer who spoke continues, or the front of the 派工 list if it still has seats. `@all` / `@channel` / `@here` wake every seat in the hall in parallel — usually the wrong move. `@` someone who is not in the hall does not add them. A hall holds 6 seats (`#general` aside): reuse the roster before you hire.
+## Running the hall
 
-**The composer.** Reply to one message to aim at that adventurer and show which line you mean. While a turn is running, Enter queues your next line; Cmd/Ctrl+↩ inserts it into the live turn. Pause holds that adventurer so you can switch models and Continue; Stop pulls them out of the turn. Retry re-asks one question. Delete removes one message and its trajectory. Rename a channel from the sidebar.
+- **Dispatch queues & staged waves.** Each channel tracks an active dispatch list so `@mentioned` seats answer cleanly and step off when done. Put numbered items in one message (`1. @design` / `2. @marketing`) to run them together in Wave 1; sequencing phrases such as `完成後`, `最後`, or `再交 @infra` defer later seats into subsequent waves until earlier steps complete. When one seat delegates via `@handle`, the handoff specification flows into a structured 1:1 brief rather than dumping the entire channel log. Naming an unstaffed handle never auto-hires anyone (each channel holds up to 6 seats, `#general` aside). `@all` / `@channel` / `@here` wake every seat in parallel and should stay the exception.
+- **Guild Master orchestration.** One off-roster Guild Master can open channels, create or configure seats, and assign work without taking up a seat on any channel's active roster.
+- **Live composer controls.** Reply to target a specific turn; press Enter while a turn runs to queue, or `Cmd/Ctrl+↩` to inject `<user_steer>` on the next round. **Pause** halts the active request while keeping the live turn bubble so you can switch models and Continue; **Stop** aborts that seat immediately. Attach up to 12 files via drag-drop, paste, or host attach picker (image previews stay UI-only; oversized files pass a workspace path so the model can `read` them). Type `/` to borrow a Workshop skill or subagent (`/slug`) for a single turn.
+- **Branch a quest.** Open a branch from any message to investigate side paths without cluttering the parent thread. The child inherits the roster, `Channel.md`, and up to 20 recent messages; closing a branch can merge its verified `MEMORY.md` back upstream.
+- **Incognito whisper.** Marked 1:1 whispers exclude `MEMORY.md` and `Channel.md` so you can probe `SOUL.md`, instructions, or tool behavior without writing anything back.
+- **Schedules (`cronjob` & `#s/<id>`).** Schedule future hall turns in plain language (`in 30m`, `every 2h`, `0 9 * * *`) via a seat or sidebar sheet. A 60-second host ticker executes due jobs; each job exposes a `#s/<id>` sheet with pause, resume, and a test run returning directly to that hall. (Scheduled runs cannot schedule additional jobs.)
+- **`/m` mobile hall.** Visit `http://127.0.0.1:7420/m` (or your LAN / Tailscale host) on mobile HTTP to read, reply, pause, steer, and stop active turns without desktop sidebars. Note: `/m` has no user login—anyone able to reach the bound address can act in the hall.
 
-**Branch a quest.** Open a branch from any message to explore a side task without cluttering the main contract. The child keeps the roster, `Channel.md`, and up to 20 recent messages. Closing a branch can optionally merge its `MEMORY.md` back into the parent channel.
+---
 
-**Incognito whisper.** A whisper marked incognito runs with no `MEMORY.md` in context and no `Channel.md` — it is there to probe Soul, Agent, Position, and the harness. It writes nothing back: `MEMORY.md` is not updated, and the regular whisper and your files stay put. Clearing the incognito log deletes only that entry.
+## Roster & models
 
-**/m mobile hall.** Open `http://127.0.0.1:7420/m` (or your LAN/Tailscale address) from a mobile browser: read, reply, pause, stop, and steer over lightweight mobile HTTP without the desktop chrome. `/m` has no authentication; anyone with network access to the port can reach the hall.
-
-**Bring context.** Drag files into the composer, paste them, or pick them from the attachment menu — up to 12 per message. An image gets a hover preview; the preview is UI only, the model gets the text body. Too big to embed and Guild sends the path so the adventurer can `read` it.
-
-**Borrow one skill.** Type `/` in the composer to pick a Workshop skill or subagent without staffing it onto anyone first. `/slug` inside a message applies to that turn only.
-
-## The roster
-
-- **The unit is a named adventurer:** Soul / Agent / Skill / Position, invoked with `@handle`.
-- Default roster of five: `@infra` `@pm` `@rd` `@design` `@marketing`. A roster, not a sortie — work still goes to one `@handle` at a time.
-- Hire more in Bot Studio (`/studio`). Skills are markdown; you can copy them from a local CLI. On the same form, ask the model to pick up to 8 skills for that seat; with no model wired it falls back to a local match.
-- Models you bring: OpenCode Free is the default keyless path (`opencode.ai`); you can also bring OpenAI, Anthropic, xAI, Ollama, OpenRouter — API key or OAuth (ChatGPT Codex, Claude Pro/Max, Grok, Copilot, OpenRouter, Kimi Code, Pi Radius). Command Code is an optional subscription picker (official Provider API; Go accounts fall back to `/alpha/generate`).
+- **Default roster of five:** `@infra` (Infra), `@pm` (Project Manager), `@rd` (RD), `@design` (Design), and `@marketing` (Marketing).
+- **Hire more in `/studio`:** Author custom seats with `SOUL.md`, `AGENT.md`, and `POSITION.md` files, copy Markdown skills from host CLIs, and let a model select up to 8 relevant skills (falls back to local keyword matching when unwired).
 
 ![Roster of five named adventurers.](docs/readme-roster-2026-08-29.png)
 
-## Workshop
+### Supported model paths (`/settings`)
 
-Open `/library`. One page, three tabs.
+| Path | How it connects | Notes |
+|---|---|---|
+| **OpenCode Free** | Default keyless (`opencode.ai/zen/v1`) | Zero API key needed out of the box; prompts go to `opencode.ai` |
+| **API Key providers** | Bring your own key / endpoint | OpenAI, Anthropic, xAI, Ollama (fully local), OpenRouter, or custom OpenAI/Anthropic-compatible base URLs |
+| **OAuth subscriptions** | Built-in OAuth flow | ChatGPT Codex, Claude Pro/Max, Grok, GitHub Copilot, OpenRouter, Kimi Code, Pi Radius, Cline Pass |
+| **Command Code** | Optional CLI / API key | Official `cmd login` loopback or API key; tries Provider API first with `/alpha/generate` fallback |
+| **Antigravity (`agy`)** | Local `agy auth` CLI | Uses `agy models` (Gemini 3.8 Flash+); turns delegate tool execution cleanly through `agy` |
+| **Route Groups & Reasoning** | Configurable in `/settings` | Chain fallback providers and pick model-supported reasoning effort (`minimal` / `low` / `medium` / `high`) + Fast mode |
 
-| Tab | What |
+---
+
+## Workshop (`/library`) & MCP
+
+Open `/library` for one unified workspace across three tabs:
+
+| Tab | Role |
 |---|---|
-| **Skills** | Markdown instructions. Staff onto an adventurer. The model must call `skill` to load the body. |
-| **Subagents** | Chat calls `spawn` (and `read_spawn` to collect background surveys). The child returns a summary. Cannot nest. No MCP tools. |
-| **MCP** | A stdio tool server, **not a skill**. Do not put it in the skills library. |
+| **Skills** | Markdown SOPs attached to seats; the catalog exposes names + summaries only, and bodies load lazily when the model calls `skill`. |
+| **Subagents** | Background workers invoked via `spawn` (results collected via `read_spawn`); read-only / bounded without nesting or MCP access. |
+| **MCP** | Stdio tool servers shared across the hall — **not skills**. |
 
 ![Workshop: Skills, Subagents, and MCP.](docs/readme-workshop-2026-08-29.png)
 
-### MCP
+### Host & guild stdio MCP
 
-1. Workshop → MCP → [Add server](http://127.0.0.1:7420/mcp/add) writes `{GUILD_HOME}/mcp.json`.
-2. Name + command + args. There is no URL field. HTTP MCP is not wired.
-3. Chat also **spawns** stdio MCP already configured for Claude / Cursor / Codex on this machine (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.codex/config.toml`). No import step. A same-name row in `mcp.json` wins; the host leftover is skipped.
-4. After it is live, **every** adventurer in the hall can call those tools. Names look like `mcp__server__tool`.
+1. **Zero-import host discovery:** Guild automatically spawns stdio MCP servers already configured on your machine for Claude, Cursor, or Codex (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.codex/config.toml`). **No import step** is required; entries in `{GUILD_HOME}/mcp.json` override same-named host entries.
+2. **Add custom servers:** Workshop → MCP → [Add server](http://127.0.0.1:7420/mcp/add) writes `{GUILD_HOME}/mcp.json`. Live tools appear to seats as `mcp__server__tool` (caps: 40 tools per server, 80 total; 5-minute `tools/call` timeout; HTTP URL-only entries without a `command` are rejected).
 
 ![Host MCP is available in chat without an import step.](docs/readme-mcp-2026-08-29.png)
-
-To keep a host server out of Guild: remove it from the host file, or set `id: mcp` to `disabled: true` in `packages/daemon/cordis.yml` (that unloads Guild MCP entirely, including `mcp.json`).
 
 ```json
 {
@@ -96,46 +116,40 @@ To keep a host server out of Guild: remove it from the host file, or set `id: mc
 }
 ```
 
-If a row has `url` and no `command`, Guild refuses it (`stdio MCP needs a command`). Caps: 40 tools per server, 80 total. `tools/call` timeout is 5 minutes. Sessions live with `guildd`.
+To exclude host MCP servers, remove them from their host config or set `id: mcp` to `disabled: true` in `packages/daemon/cordis.yml`.
+
+---
 
 ## The harness
 
 One turn, one process: `@handle` → `chatReply` → `HarnessService.turn` → `runAgentLoop`.
 
-**Assembly.** `buildChatSystem` (`generate.ts`) stacks in this order: who you are (`@handle`), the hall rules, host facts, the tool list, this turn's skill / subagent catalog, `Channel.md`, then `MEMORY.md`, then `SOUL.md` / `AGENTS.md` / `POSITION.md`. The catalog is a name and a summary — a skill's body loads only when the model calls `skill`. `Channel.md` outranks `MEMORY.md`. History is compacted before the model sees it.
+- **System assembly:** `buildChatSystem` (`generate.ts`) layers identity (`@handle`), hall rules, host facts, tool catalog, turn skill/subagent summaries, `Channel.md`, verified `MEMORY.md`, and `SOUL.md` / `AGENT.md` / `POSITION.md` (`Channel.md` outranks `MEMORY.md`, and history compacts automatically before overflow).
+- **Tool execution loop:** `runAgentLoop` (`harness.ts`) passes the tool catalog to the model. Text-only replies stop immediately; tool calls execute in parallel via `Promise.all`, append results, and continue up to the loop bound before requesting a final wrap-up answer. **There is no approval step** — tools run immediately under the seat's gate. Mid-turn messages inject `<user_steer>` on the next round, while **Pause** / **Stop** trigger the turn `AbortSignal`.
+- **Tool gate (`gateTool`):**
 
-**Loop.** `runAgentLoop` (`harness.ts`) asks the model with the tool catalog. No tool call — that text is the answer. Tool calls — they run in parallel (`Promise.all`), every result goes back into the message list, and the model is asked again. The loop is bounded; at the bound it asks for a final answer instead of more tools.
+| Mode | Scope (`run` / `write` / `read`) | MCP / `browser` / `image_gen` |
+|---|---|---|
+| `workspace_write` *(default)* | Confined to `GUILD_WORKSPACE` (or checkout), `/tmp`, `{GUILD_HOME}/cache` | Refused |
+| `read_only` | `read`, `list`, `skill`, `spawn`, `read_spawn`, `cronjob` only | Refused |
+| `full_access` *(opt-in)* | Full `$HOME` cwd and workspace access | Allowed |
 
-**You stay in it.** A mid-turn reply queues; Cmd/Ctrl+↩ injects it into the live turn and it reaches the model next round as `<user_steer>`. Pause aborts the in-flight `AbortSignal` but keeps the live bubble so you can switch models and Continue (the next round sees thinking and tools so far). Stop aborts that seat's signal and ends the turn. There is no approval step; nothing asks you first.
+- **Why Hermes is referenced:** Guild borrowed one shape, not a codebase. `browser.ts` snapshots your `last_used` Chrome profile into `~/.guild/browser-profile/chrome` so local browsing never attaches CDP directly to your live Chrome session (`Chrome 136+`). Everything else is Guild's own loop — not the Codex app-server harness, and not an OS container/jail.
+- **Core daemon modules:** `packages/daemon/src/harness.ts` (loop & `gateTool`), `generate.ts` (`buildChatSystem`), `tools.ts` (tool executors & steer drain), `browser.ts` (profile snapshot), plus modular `handlers/`, `routes/`, `llm/`, `oauth/`, and `store/`.
 
-**The gate.** Before a tool runs, `gateTool` (`harness.ts`) reads the seat's sandbox: `workspace_write` (default) confines `write` / `run` to the workspace, `/tmp`, and `{GUILD_HOME}/cache`, and refuses MCP, `browser`, and `image_gen`. `read_only` keeps `read` / `list` / `skill` / `spawn` / `read_spawn` / `cronjob`. `full_access` is opt-in and lets everything through. It is a tool gate in one process running as you — what it does not protect you from is spelled out in Current limits.
+---
 
-**Why Hermes is named here.** We borrowed one shape, not a codebase. Hermes is the closest published example of a local agent that browses as you without hijacking the browser you are using, so `browser.ts` copies that: never CDP the live Chrome profile (Chrome 136+), snapshot `last_used` into `~/.guild/browser-profile/chrome`, drive the copy. The borrowing stops there. The turn loop is Guild's own (`runAgentLoop` + `gateTool`); the sandbox names are Codex-shaped but this is not the Codex app-server harness; the `Harness` trait in `docs/` was never shipped.
+## Security boundaries & what Guild is not
 
-Files: `packages/daemon/src/harness.ts` (loop, gate, policy) · `generate.ts` (system assembly, `HALL_RULES`) · `tools.ts` (catalog, steer drain, round fuse) · `browser.ts` (profile snapshot).
+| Boundary | Behavior |
+|---|---|
+| **Default keyless model** | Prompts route to OpenCode Free (`opencode.ai`) until you wire Ollama or another provider in `/settings`. Details: [SECURITY.md](./SECURITY.md). |
+| **Tool gate (`workspace_write`)** | Default unless `GUILD_SANDBOX` or `POSITION.md` overrides (`sandbox: full_access`). Filters tool paths and cwd inside Node; not Seatbelt or kernel isolation. |
+| **Loopback & `/m`** | Binds `127.0.0.1` by default with `Origin` validation (foreign `Origin` refused), no user authentication. Rebinding to LAN/Tailscale exposes `/` and `/m` on that network. |
+| **Host MCP** | Guild `mcp.json` and host Claude/Cursor/Codex configs spawn as your user under `full_access` with no import / consent prompt (`GET /mcp/*` masks env values as `***`). |
+| **Chrome profile copy** | `browser` snapshots your Chrome logins by default; set `GUILD_BROWSER_REAL_PROFILE=0` to launch an empty profile. |
 
-## What it is not
-
-- Not a Codex harness
-- Not a task board — a channel is an open contract
-- Not a party sortie — you assign one @handle; @all is the exception, not the habit
-- Not a cloud account
-- Not an OS jail (optional Position / `GUILD_SANDBOX` tool gate only)
-- Not `apps/desktop` (orphan; the product UI is the daemon)
-
-## Current limits
-
-**OpenCode Free routes prompts to `opencode.ai` by default when no API key is set.** If you do not configure an API key or OAuth subscription, Guild defaults to OpenCode Free (`https://opencode.ai/zen/v1`). Prompts, system instructions, and chat context leave your machine and are processed by `opencode.ai`. To keep inference local, connect Ollama in `/settings`. Details: [SECURITY.md](./SECURITY.md).
-
-**Default: `workspace_write` (`GUILD_SANDBOX` unset, unless the bot's POSITION.md has `sandbox:`).** `run` cwd is `GUILD_WORKSPACE` or this checkout. MCP / `browser` / `image_gen` are refused. `full_access` is opt-in (`GUILD_SANDBOX` or Position `sandbox: full_access`) and uses `$HOME` as `run` cwd. The gate only filters tool paths and cwd; it is not Seatbelt or Codex isolation. Details: [SECURITY.md](./SECURITY.md).
-
-**Network & /m: loopback by default, no multi-user authentication.** `guildd` binds `127.0.0.1`. If rebound to LAN or Tailscale, `/` and `/m` are accessible by anyone on that network without login, with full ability to trigger turns and tools as you. Details: [SECURITY.md](./SECURITY.md).
-
-**MCP spawns a local process as you** — Guild `mcp.json` **and** host Claude / Cursor / Codex configs, with no import / consent prompt. Those tools reach the model only under `full_access`. Env is inherited, then overlayed with the server's `env`. Blast radius is larger than a skill. Treat this as a workshop. Details: [SECURITY.md](./SECURITY.md).
-
-**Browser snapshots your Chrome logins by default.** `browser` copies the **active** Chrome profile (`last_used`) into `~/.guild/browser-profile/chrome` and drives that copy (Hermes-shaped — never the live profile). Set `GUILD_BROWSER_REAL_PROFILE=0` for a throwaway empty profile. Details: [SECURITY.md](./SECURITY.md).
-
-Also not built: Tauri app, staffing, approvals, per-bot `CODEX_HOME`, HTTP MCP. Design docs under `docs/` describe a later shape — they are not a changelog.
+**Guild is not:** a Codex app-server harness · a passive task board · a chaotic group sortie (`@all` by habit) · a cloud SaaS account · an OS jail · `apps/desktop` (the web daemon is the primary product). Design drafts under `docs/` illustrate exploratory shapes rather than release notes.
 
 ## License
 

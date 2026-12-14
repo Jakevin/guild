@@ -1,12 +1,12 @@
-<p align="left"><img src="docs/logo/B-g-monogram.svg" width="128" height="128" alt="Guild"></p>
+<p align="left"><img src="docs/logo/B-g-monogram.svg" width="96" height="96" alt="Guild"></p>
 
 # Guild
 
-[English](README.md) · [中文](README.zh.md) · [日本語](README.ja.md)
+[English](README.md) · [繁體中文](README.zh.md) · [日本語](README.ja.md)
 
-**本機冒險者工會。用 @handle 點名你要的那個人，不要再開一個什麼都會的聊天窗。**
+**跑在你自己機器上的本機冒險者工會。用 `@handle` 點名你要的那一席——不要再開一個什麼都想包辦的聊天窗。**
 
-Local-first. Your files. Your models.
+Local-first · Your disk · Your models · `127.0.0.1:7420`
 
 ![本機 AI 工會，@你真正要指派的那位](docs/readme-cover-zh.png)
 
@@ -20,9 +20,12 @@ Local-first. Your files. Your models.
 npx @kevin5251984/guild web
 ```
 
-打開 [http://127.0.0.1:7420](http://127.0.0.1:7420)。`--port` 換 port，`--no-open` 不開瀏覽器。
+自動打開 [http://127.0.0.1:7420](http://127.0.0.1:7420)（可用 `--port <n>` 換埠號、`--no-open` 關閉自動開窗）。
 
-要讀或改程式——用 [pnpm](https://pnpm.io) 10.x clone：
+- **靜態互動預覽**（無模型、無工具呼叫）：[jakevin.github.io/guild](https://jakevin.github.io/guild/)
+- **約 3 分鐘介紹影片（1080p MP4）**：[简体中文配音版](https://github.com/Jakevin/guild/releases/download/v0.2.52/guild-intro-zh-cn.mp4) · [English 英文版](https://github.com/Jakevin/guild/releases/download/v0.2.52/guild-intro-en.mp4)
+
+要閱讀或修改程式碼——請使用 [pnpm](https://pnpm.io) 10.x：
 
 ```bash
 pnpm i
@@ -30,63 +33,79 @@ pnpm test
 pnpm dev
 ```
 
-靜態預覽（無模型、無工具）：[jakevin.github.io/guild](https://jakevin.github.io/guild/)。
+### 上手三步驟
 
-1. **模型**（`/settings`）— **第一件事。** Guild 預設自帶 OpenCode Free 免金鑰通道（提示詞會送往 `opencode.ai`）；你也可以連接自己的訂閱（OAuth）或貼上 API key，再套用主模型。沒有可用模型，Guild 不能想、也不能跑工具。先不要 `@mention`。
-2. 開一個頻道——一張委託。大廳有活就寫 `Channel.md`（委託書）。
-3. `@pm` 收範圍，`@rd` 看程式。`@handle` 要放在**行首**——那才是分派。你回他們時他們也會接；完全沒點名，就由上一個說話的冒險者繼續。`@channel` 會叫整支編制——通常是錯的。
+1. **設定模型（`/settings`）** — Guild 出廠預設即接好 **OpenCode Free** 免金鑰通道（提示詞送往 `opencode.ai`）；你也能連接自己的 OAuth 訂閱、貼上 API key 或啟用本機 CLI，並套用主模型。沒有可用模型前，席位無法思考或執行工具。
+2. **開啟頻道** — 每個頻道都是一份公開委託契約；將共通目標與限制寫進 `Channel.md`。
+3. **點名一席** — 在行首輸入 `@pm` 收斂目標與排期，或 `@rd` 檢視程式碼。直接「回覆」某一則訊息也會鎖定該席；沒點名時由上一位說話者接續。除非確定要全員同時處理，否則不要用 `@channel`。
 
-資料在 `GUILD_HOME`（預設 `~/.guild`）。房間、訊息、軌跡在 `guild.sqlite`（WAL）；Soul / skill / MEMORY.md 仍是檔案。不是雲端帳號。`guildd` 是 Cordis 4 應用；插件組合在 `packages/daemon/cordis.yml`。`GUILD_*` 環境變數仍蓋過 YAML。
+**資料存放位置：** `GUILD_HOME` 預設為 `~/.guild`。頻道、對話與執行軌跡存在 `guild.sqlite`（WAL 模式）；角色與記憶（`SOUL.md`、`AGENT.md`、`POSITION.md`、技能與經核驗的 `MEMORY.md`）皆保持人類可讀寫的 Markdown 檔案。守護進程 `guildd` 基於 Cordis 4 組合外掛，設定位於 `packages/daemon/cordis.yml`（`GUILD_*` 環境變數優先權高於 YAML）。
+
+---
+
+## 為什麼需要 Guild
+
+| 維度 | 常見單窗聊天 AI | Guild（`:7420`） |
+|---|---|---|
+| **角色分工** | 規劃、寫碼、維運全擠在同一條上下文 | 常駐五席編制（`@infra`、`@pm`、`@rd`、`@design`、`@marketing`），工具與技能各自隔離 |
+| **派工秩序** | 全員搶答或指令互蓋 | 精準 `@mention`、編號同波並行、階段完成門控與結構化 1:1 交辦簡報 |
+| **長期記憶** | 未經查證的猜測直接汙染紀錄 | 跑過工具的回合先經核驗才寫入 `MEMORY.md`；`Channel.md` 作為頻道共同契約 |
+| **探索隔離** | 分支任務把主對話洗版 | 任一則訊息直接開支線分支；或開「無痕密談」零記憶試測角色設定 |
+| **運行架構** | 綁定雲端帳號與工作區 | 本機 Node Daemon＋直接橋接宿主 stdio MCP＋隔離版 Chrome 登入快照 |
 
 ![大廳：委託、編制與即時對話。](docs/readme-hall-2026-08-29.png)
 
+---
+
 ## 據點怎麼運轉
 
-**誰會回。** 每張委託有一份**派工 List**。mention 追加作工紀錄，這輪做完就離開。同一則裡的編號項（`1. @design` / `2. @marketing`）同一波一起跑。`完成後` / `最後` / `再交 @infra` 進後面的波次，這輪先不叫。席與席 `@handle` 交棒時，規格會進兩人的 1:1 **交辦**，下一席從那份 brief 開工——不用你按按鈕。公開回覆仍寫在委託上。不再只靠行首 `@`。沒點名時，由上一個說話的人接，或派工 List 最前面還在的人。`@all` / `@channel` / `@here` 會把據點每一席同時叫醒——通常是錯的。`@` 一個不在據點的人不會被加進來。一個據點 6 席（`#general` 除外）：先重用編制，再招人。
+- **派工清單、分波調度與公會會長。** 每個頻道維護一份派工 List，`@mention` 會登記待辦並在完成當輪後退出。同一則訊息中的編號項目（如 `1. @design` / `2. @marketing`）會在同一波並行執行；出現 `完成後`、`最後` 或 `再交 @infra` 等順序詞則會自動排進下一波並等待前序落定。席位間以 `@handle` 交棒時，規格會寫入雙方的 1:1 交辦紀錄，讓下一席直接照 brief 開工。點名不在場的 handle 不會擅自拉人入席；每個據點最多編制 6 席（`#general` 除外）。新版**公會會長（Guild Master）**負責開頻道、建席位與協調派工，且不佔據任何據點名額。
+- **輸入框與即時介入。** 回覆特定訊息即可指定該席作答並標出所指內容；回合執行中按 Enter 排隊，按 `Cmd/Ctrl+↩` 直接在下一輪注入 `<user_steer>` 引導。按**暫停**可停下當前請求並保留氣泡（方便換模型後接續），按**停止**立即中止執行。支援拖放、貼上或宿主選檔器附加最多 12 個附件（圖片懸停預覽僅供介面查看，超大檔案則轉傳路徑供席位自行 `read`）。輸入 `/` 可為單一回合臨時借用工坊裡的技能或子代理（`/slug`）。
+- **分支委託（Branch Quest）。** 從任意一則訊息切出子分支探索支線問題，避免弄亂主線。子分支繼承編制、`Channel.md` 與最近 20 則訊息；結案關閉時可選擇將 `MEMORY.md` 摘要合併回父頻道。
+- **無痕密談（Incognito Whisper）。** 1:1 密談標記無痕時不會帶入 `MEMORY.md` 與 `Channel.md`，適合純淨測試 `SOUL.md` 聲線與工具行為，結束後不寫回任何記憶檔案。
+- **定時排程（`cronjob` 與 `#s/<id>`）。** 透過席位或側欄建立自然語意排程（`in 30m`、`every 2h`、`0 9 * * *`）。本機 60 秒 ticker 到點喚醒對應頻道；每筆任務皆有獨立 `#s/<id>` 面板可暫停、恢復或一鍵測試並回流大廳（排程執行本身無法再排新排程）。
+- **`/m` 行動大廳。** 手機或區網瀏覽器打開 `http://127.0.0.1:7420/m`（或 Tailscale 位址），即可於輕量介面閱讀訊息、回覆、暫停、引導與中止，不帶桌面端繁重面板（注意 `/m` 不設登入驗證，同網段可連線至此埠號者皆可直接操作）。
 
-**輸入框。** 回覆某一則訊息，就是指定那個人，也讓他看到你指的是哪一句。有人在跑的時候，Enter 排隊，Cmd/Ctrl+↩ 插入這輪。暫停停住這輪（可換模型後繼續）；停止把那一名冒險者從這輪拉下來。重問只重問那一題。刪除拿掉那一則訊息與它的軌跡。頻道可在側欄改名。
+---
 
-**分支委託。** 從任一則訊息開出分支，獨立探索支線任務而不污染主委託。子委託繼承編制、`Channel.md` 與最多 20 則近期訊息；結案關閉時可將 `MEMORY.md` 合併回父頻道。
+## 編制與模型
 
-**無痕密談。** 標為無痕的密談，context 裡不帶 `MEMORY.md`，也沒有 `Channel.md`——用來試 Soul、Agent、Position 與 harness。它不回寫任何東西：`MEMORY.md` 不更新，一般密談與你的檔案都不動。按清除，只刪掉這次無痕紀錄。
-
-**/m 行動大廳。** 手機瀏覽器開啟 `http://127.0.0.1:7420/m`（或區網／Tailscale 位址）：在輕量行動介面閱讀、回覆、暫停、停止與 steer，不帶桌面端繁重側欄。`/m` 無驗證特徵，同網段能連線到該 port 者皆可直接存取。
-
-**帶上下文。** 檔案拖進輸入框、貼上，或從附件選單挑，一則訊息最多 12 個附件。圖片的懸停預覽只在介面看得到；模型收到的是文字本文。太大嵌不進去時，Guild 改送路徑，讓冒險者自己 `read`。
-
-**只借一招。** 輸入框打 `/`，直接挑工坊的技能或子代理，不必先掛到誰身上。訊息裡的 `/slug` 只在這一回合生效。
-
-## 編制
-
-- **單位是有名字的冒險者：** Soul / Agent / Skill / Position，用 `@handle` 叫。
-- 預設小隊五席——是編制，不是出征：`@infra` `@pm` `@rd` `@design` `@marketing`。出活仍點名一人。
-- 在 Bot Studio（`/studio`）招人。技能是 markdown；可從本機 CLI 拷進來。同一張表單也能叫模型替這席挑技能，上限 8 項；沒接模型時退回本機比對。
-- 模型：OpenCode Free 為預設免金鑰通道（`opencode.ai`）；亦可自行接入 OpenAI、Anthropic、xAI、Ollama、OpenRouter — API key 或 OAuth（ChatGPT Codex、Claude Pro/Max、Grok、Copilot、OpenRouter、Kimi Code、Pi Radius）。Command Code 是可選的訂閱分頁（官方 Provider API；Go 帳號落到 `/alpha/generate`）。
+- **預設常駐五席：** `@infra`（基建）、`@pm`（專案經理）、`@rd`（研發）、`@design`（美術設計）、`@marketing`（行銷）。
+- **在 Bot Studio（`/studio`）招募：** 以 `SOUL.md`、`AGENT.md`、`POSITION.md` 定義新席位、從本機 CLI 複製 Markdown 技能，並可請模型為該席自動挑選出最多 8 項技能（未接模型時退回本機關鍵字比對）。
 
 ![編制：五位有名字的冒險者。](docs/readme-roster-2026-08-29.png)
 
-## 工坊
+### 支援的模型連線路徑（`/settings`）
 
-打開 `/library`。一頁三個 tab。
+| 通道類型 | 連線方式 | 說明 |
+|---|---|---|
+| **OpenCode Free** | 預設免金鑰（`opencode.ai/zen/v1`） | 開箱即用免 API Key，提示詞經由 `opencode.ai` 處理 |
+| **API Key 自備供應商** | 貼上金鑰與端點 | 支援 OpenAI、Anthropic、xAI、Ollama（純本機推論）、OpenRouter 或自訂相容端點 |
+| **OAuth 訂閱帳號** | 內建授權登入 | ChatGPT Codex、Claude Pro/Max、Grok、GitHub Copilot、OpenRouter、Kimi Code、Pi Radius、Cline Pass |
+| **Command Code** | `cmd login` 或 API Key | 優先走官方 Provider API，遇到權限層限制自動退回 `/alpha/generate` |
+| **Antigravity (`agy`)** | 本機 `agy auth` CLI | 讀取 `agy models` 清單（Gemini 3.8 Flash 以上），回合由 `agy` 自主執行工具 |
+| **路由群組與推理檔位** | `/settings` 設定 | 支援多模型容錯備援鏈，以及依模型能力切換推理強度（`minimal` / `low` / `medium` / `high`）與 Fast 模式 |
 
-| Tab | 是什麼 |
+---
+
+## 工坊（`/library`）與 MCP
+
+開啟 `/library`，一頁管理三類核心資源：
+
+| 分頁 | 用途 |
 |---|---|
-| **技能** | Markdown 說明書。掛到冒險者身上。模型要 call `skill` 才會載入正文。 |
-| **子代理** | 對話裡 call `spawn`（以 `read_spawn` 收回背景調查結果）。子代理回一份摘要。不能再套一層。沒有 MCP 工具。 |
-| **MCP** | stdio 工具伺服器，**不是技能**。不要放進技能庫。 |
+| **技能（Skills）** | 掛載於席位的 Markdown 指引；系統目錄僅暴露名稱與摘要，正文須待模型呼叫 `skill` 才按需載入。 |
+| **子代理（Subagents）** | 對話中以 `spawn` 委派（並用 `read_spawn` 收回報告）的背景工作者；有回合上限、不可套娃且不帶 MCP。 |
+| **MCP** | 共用於整個大廳的 stdio 工具伺服器——**並非技能**，請勿混入技能庫。 |
 
 ![工坊：技能、子代理與 MCP。](docs/readme-workshop-2026-08-29.png)
 
-### MCP
+### 本機與自訂 stdio MCP
 
-1. 工坊 → MCP → [連接伺服器](http://127.0.0.1:7420/mcp/add) 寫進 `{GUILD_HOME}/mcp.json`。
-2. Name + command + args。沒有 URL 欄。HTTP MCP 沒接。
-3. 這台機器上 Claude / Cursor / Codex 已配的 stdio MCP **免匯入、直接 spawn**（`~/.claude.json`、`~/.cursor/mcp.json`、`~/.codex/config.toml`）。`mcp.json` 裡同名的列贏，host 那份略過。
-4. 活著之後，據點裡**每個**冒險者都能 call 這些工具。名字長得像 `mcp__server__tool`。
+1. **宿主設定直接生效：** 偵測本機 Claude / Cursor / Codex 已配置的 stdio MCP（`~/.claude.json`、`~/.cursor/mcp.json`、`~/.codex/config.toml`），**免匯入、直接 spawn**（若 `{GUILD_HOME}/mcp.json` 有同名設定則由 Guild 份覆寫）。
+2. **手動新增：** 工坊 → MCP → [連接伺服器](http://127.0.0.1:7420/mcp/add) 寫入 `{GUILD_HOME}/mcp.json`。啟動後工具會以 `mcp__server__tool` 暴露給所有席位（單 server 上限 40 工具、合計 80 工具，單次 `tools/call` 超時 5 分鐘；僅填 URL 而無 `command` 會被拒絕）。
 
 ![本機 MCP 免匯入，可直接在對話中使用。](docs/readme-mcp-2026-08-29.png)
-
-不要讓某個 host server 進 Guild：從 host 設定拿掉，或把 `packages/daemon/cordis.yml` 的 `id: mcp` 設成 `disabled: true`（Guild MCP 整包關掉，含 `mcp.json`）。
 
 ```json
 {
@@ -96,46 +115,40 @@ pnpm dev
 }
 ```
 
-有 `url` 沒有 `command` 會被拒（`stdio MCP needs a command`）。上限：每個 server 40 個工具，合計 80。`tools/call` timeout 5 分鐘。Session 跟 `guildd` 活一樣久。
+若不想帶入特定宿主 MCP，可從原軟體設定移除，或在 `packages/daemon/cordis.yml` 將 `id: mcp` 設為 `disabled: true` 整組停用。
+
+---
 
 ## Harness 是怎麼跑的
 
-一回合、一條 process：`@handle` → `chatReply` → `HarnessService.turn` → `runAgentLoop`。
+一回合、一條進程：`@handle` → `chatReply` → `HarnessService.turn` → `runAgentLoop`。
 
-**組裝。** `buildChatSystem`（`generate.ts`）依序疊：你是誰（`@handle`）、據點規則、本機環境、工具清單、這一回合的技能／子代理目錄、`Channel.md`、`MEMORY.md`，最後才是 `SOUL.md` / `AGENTS.md` / `POSITION.md`。目錄只有名字和摘要；技能正文要模型自己 call `skill` 才載入。`Channel.md` 蓋過 `MEMORY.md`。歷史會在送到模型之前先壓縮。
+- **Prompt 組裝：** `buildChatSystem`（`generate.ts`）依序疊加身份（`@handle`）、大廳規則、本機環境事實、工具清單、技能／子代理目錄摘要、`Channel.md`、經核驗的 `MEMORY.md`，最後接 `SOUL.md` / `AGENT.md` / `POSITION.md`（`Channel.md` 優先於 `MEMORY.md`，過長歷史會先壓縮）。
+- **工具迴圈：** `runAgentLoop`（`harness.ts`）帶著工具目錄詢問模型；純文字回覆直接結束，若含工具呼叫則透過 `Promise.all` 並發執行並將結果回填繼續問，直到觸及安全上限時改要最終結語。整個過程**沒有審批步驟**，符合閘門權限的工具會直接執行；進行中送入 `<user_steer>` 會在下一輪注入，暫停或停止則觸發該席 `AbortSignal`。
+- **權限閘門（`gateTool`）：**
 
-**迴圈。** `runAgentLoop`（`harness.ts`）帶著工具目錄去問模型。沒有要工具，那句話就是回覆。要工具，就 `Promise.all` 平行跑完，把每個結果塞回訊息清單，再問一次。迴圈有上限；碰到上限就改要最終回覆，不再給工具。
+| 模式 | `run` / `write` / `read` 範圍 | MCP / `browser` / `image_gen` |
+|---|---|---|
+| `workspace_write` *（預設）* | 鎖定於 `GUILD_WORKSPACE`（或目前專案目錄）、`/tmp`、`{GUILD_HOME}/cache` | 拒絕 |
+| `read_only` | 僅允許 `read`、`list`、`skill`、`spawn`、`read_spawn`、`cronjob` | 拒絕 |
+| `full_access` *（主動開啟）* | 開放 `$HOME` 工作目錄與完整讀寫 | 放行 |
 
-**你還在迴圈裡。** 有人在跑的時候回覆，是排隊；Cmd/Ctrl+↩ 把這句插入當前回合，下一輪以 `<user_steer>` 送到模型。暫停 abort 當下的 `AbortSignal`，但留下 live 氣泡，方便換模型後繼續（下一輪會看到目前的 Think 與已跑完的工具）。停止 abort 那一席的 signal 並結束這輪。沒有審批步驟，也不會先問你。
+- **為什麼會提到 Hermes：** 我們借的是一個形，不是 codebase。`browser.ts` 參考了 Hermes 讓本機代理操作瀏覽器卻不劫持你正在用的 Chrome 之設計——絕不對使用中的 Chrome 開 CDP（Chrome 136+），而是將 `last_used` 快照到 `~/.guild/browser-profile/chrome` 再驅動複本。除此之外，回合迴圈完全由 Guild 自行實作——這不是 Codex app-server 的 harness，也不是系統級 sandbox。
+- **核心模組分佈：** `packages/daemon/src/harness.ts`（迴圈與 `gateTool`）、`generate.ts`（系統組裝）、`tools.ts`（工具與 steer 排空）、`browser.ts`（Chrome 快照），以及模組化後的 `handlers/`、`routes/`、`llm/`、`oauth/` 與 `store/`。
 
-**閘門。** 工具跑之前，`gateTool`（`harness.ts`）先看這席的 sandbox：`workspace_write`（預設）把 `write` / `run` 鎖在 workspace、`/tmp` 與 `{GUILD_HOME}/cache`，MCP、`browser` 和 `image_gen` 直接拒；`read_only` 只留 `read` / `list` / `skill` / `spawn` / `read_spawn` / `cronjob`；`full_access` 要自己開才全放。注意 `workspace_write` 只是路徑與 cwd 的工具閘門，並非 OS jail：`run` 仍以你的使用者身分在 shell 跑，指令仍能依你的權限存取系統。細節見現況限制。
+---
 
-**為什麼在這裡提 Hermes。** 我們借的是一個形，不是 codebase。Hermes 是最接近的公開範例：本機 agent 能用你的瀏覽器，又不動你正在跑的 Chrome。`browser.ts` 借的就是這個做法——不 CDP live profile（Chrome 136+），把 `last_used` 快照到 `~/.guild/browser-profile/chrome`，操作那份複本。借到這裡為止。回合迴圈是 Guild 自己的（`runAgentLoop` + `gateTool`）；sandbox 名稱是 Codex 形狀，但這不是 Codex app-server 的 harness；`docs/` 裡那個 `Harness` trait 也沒實作。
+## 安全邊界與「Guild 不是什麼」
 
-檔案：`packages/daemon/src/harness.ts`（迴圈、閘門、policy）· `generate.ts`（system 組裝、`HALL_RULES`）· `tools.ts`（目錄、steer、回合上限）· `browser.ts`（profile 快照）。
+| 邊界項目 | 現行機制 |
+|---|---|
+| **預設模型路由** | 未配置自有金鑰或訂閱時，預設走 OpenCode Free（`opencode.ai`）；要純離線本機推論請於 `/settings` 接入 Ollama。詳見 [SECURITY.md](./SECURITY.md)。 |
+| **閘門不等於 OS 沙箱** | 預設 `workspace_write`（可由 `GUILD_SANDBOX` 或角色 `POSITION.md` 覆寫 `sandbox: full_access`）；只過濾工具參數與 cwd，並非 Seatbelt 或作業系統隔離。 |
+| **網路與 `/m` 無登入驗證** | 預設僅監聽 `127.0.0.1` 並檢查 `Origin`（拒絕外站跨站請求）；若改綁區網或 Tailscale，同網段裝置都能免密碼開啟 `/` 與 `/m`。 |
+| **宿主 MCP 直接生效** | Guild `mcp.json` 與本機 Claude / Cursor / Codex 設定會以目前使用者權限 spawn（僅 `full_access` 下暴露給模型），沒有匯入、沒有同意步驟；HTTP 回傳會把環境變數值遮罩為 `***`。 |
+| **Chrome 登入快照** | `browser` 預設帶你的 Chrome 登入；若要乾淨空環境，請設定 `GUILD_BROWSER_REAL_PROFILE=0`。 |
 
-## 它不是什麼
-
-- 不是 Codex harness
-- 不是任務板——頻道是一張沒結案的委託
-- 不是小隊出征——點名一個 @handle；@all 是例外，不是習慣
-- 不是雲端帳號
-- 不是 OS jail（可選 Position / `GUILD_SANDBOX` tool gate）
-- 不是 `apps/desktop`（孤兒；產品 UI 是 daemon）
-
-## 現況限制
-
-**OpenCode Free 在未設 API Key 時預設將提示詞送往 `opencode.ai`。** 若未設定 API key 或 OAuth 訂閱，Guild 預設走 OpenCode Free（`https://opencode.ai/zen/v1`）。提示詞、system 指令與對話上下文會離開本機並由 `opencode.ai` 處理。如需完全本地推論，請在 `/settings` 連接 Ollama。細節：[SECURITY.md](./SECURITY.md)。
-
-**預設：`workspace_write`（`GUILD_SANDBOX` 未設，除非該 bot 的 POSITION.md 有 `sandbox:`）。** `run` 的 cwd 是 `GUILD_WORKSPACE` 或本 checkout。MCP / `browser` / `image_gen` 會被拒。`full_access` 要自己開（`GUILD_SANDBOX` 或 Position `sandbox: full_access`），那時 `run` cwd 才是 `$HOME`。閘門只濾工具路徑與 cwd，不是 Seatbelt 亦非 Codex isolation。細節：[SECURITY.md](./SECURITY.md)。
-
-**網路邊界與 /m：預設 loopback，無多使用者驗證。** `guildd` 預設監聽 `127.0.0.1`。若改綁區網或 Tailscale，任何同網段裝置皆可免登入存取 `/` 與 `/m`，並能以你的身分執行回合與工具。細節：[SECURITY.md](./SECURITY.md)。
-
-**MCP 會以你的身分 spawn 本機 process** — Guild 的 `mcp.json` **以及** 本機 Claude / Cursor / Codex 設定，沒有匯入、沒有同意步驟。這些工具只有 `full_access` 才會進模型目錄。env 會繼承，再疊上該 server 的 `env`。殺傷半徑比 skill 大。把這當工作坊。細節：[SECURITY.md](./SECURITY.md)。
-
-**瀏覽器預設帶你的 Chrome 登入。** `browser` 把你**正在用的** Chrome profile（`last_used`）快照到 `~/.guild/browser-profile/chrome` 再操作那份複本（對齊 Hermes：不開你正在跑的那個）。設 `GUILD_BROWSER_REAL_PROFILE=0` 才用拋棄式空 profile。細節：[SECURITY.md](./SECURITY.md)。
-
-也還沒做：Tauri app、staffing、approvals、每 bot 一份 `CODEX_HOME`、HTTP MCP。`docs/` 裡的設計文件是之後的形狀——不是 changelog。
+**Guild 不是什麼：** 不是 Codex harness · 不是被動任務看板 · 不是一擁而上的派對出征（`@all` 只是例外）· 不是雲端帳號服務 · 不是作業系統級牢籠 · 不是 `apps/desktop`（產品本體為 web daemon）。`docs/` 下的設計稿僅紀錄演化構想，並非版本變更日誌。
 
 ## 授權
 
