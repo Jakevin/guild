@@ -19,7 +19,7 @@ import {
   storedModelIds,
 } from "./storage.ts";
 import {
-  CODEX_MODELS_URL,
+  codexModelsUrl,
   chatgptAccountIdFromToken,
   codexCatalogAt,
   parseCodexModelCatalog,
@@ -140,7 +140,7 @@ export async function refreshCodexCatalog(
       const token = (await piModels(dataDir).getAuth("openai-codex"))?.auth.apiKey;
       if (token) {
         const account = chatgptAccountIdFromToken(token);
-        const response = await fetch(CODEX_MODELS_URL, {
+        const response = await fetch(codexModelsUrl(), {
           headers: {
             Accept: "application/json",
             Authorization: `Bearer ${token}`,
@@ -161,12 +161,16 @@ export async function refreshCodexCatalog(
 }
 
 /** Refresh github-copilot availableModelIds from Copilot's picker, not the full catalog. */
-export async function refreshCopilotCatalog(dataDir: string): Promise<void> {
+export async function refreshCopilotCatalog(
+  dataDir: string,
+  force = false,
+): Promise<void> {
   const store = getCredentialStore(dataDir);
   const cred = store.peek("github-copilot");
   if (cred?.type !== "oauth") return;
   const prev = copilotCatalogAt.get(dataDir) ?? 0;
   if (
+    !force &&
     Date.now() - prev < COPILOT_CATALOG_TTL_MS &&
     Array.isArray(cred.availableModelIds)
   ) {
@@ -237,6 +241,28 @@ export async function refreshRadiusCatalog(
   } catch {
     /* keep the last stored list */
   }
+}
+
+export async function refreshOAuthCatalog(
+  dataDir: string,
+  id: string,
+): Promise<ModelEntryLite[]> {
+  const def = subscriptionById(id);
+  if (!def) throw new StoreError(400, `unknown subscription ${id}`);
+  if (def.id === "openai-codex") {
+    await refreshCodexCatalog(dataDir, { force: true });
+  } else if (def.id === "github-copilot") {
+    await refreshCopilotCatalog(dataDir, true);
+  } else if (def.id === "xai") {
+    await refreshXaiCatalog(dataDir, { force: true });
+  } else if (def.id === "radius") {
+    await refreshRadiusCatalog(dataDir, true);
+  } else if (oauthUsable(dataDir, def.id)) {
+    await piModels(dataDir)
+      .refresh({ providers: [def.id], allowNetwork: true, force: true })
+      .catch(() => {});
+  }
+  return catalogModels(def.id, dataDir);
 }
 
 export type CopilotAutoSession = {

@@ -11,6 +11,7 @@ import {
   parseCodexModelCatalog,
   parseGrokModelCatalog,
   refreshCodexCatalog,
+  refreshOAuthCatalog,
   refreshXaiCatalog,
   oauthCredentialFromUnknown,
   oauthOmitsTemperature,
@@ -22,6 +23,10 @@ import {
   withTransientRetries,
   xaiFromGrokAuthFile,
 } from "../src/oauth.ts";
+import {
+  codexClientVersion,
+  codexModelsUrl,
+} from "../src/oauth/providers/codex.ts";
 
 function tempHome(): string {
   return mkdtempSync(join(tmpdir(), "guild-oauth-"));
@@ -414,4 +419,23 @@ test("stream idle bump resets the watchdog; user Stop is not idle", async () => 
   } finally {
     child.dispose();
   }
+});
+
+test("refreshOAuthCatalog validates subscription ids and returns codex models", async () => {
+  await assert.rejects(
+    () => refreshOAuthCatalog(tempHome(), "nope"),
+    (err: unknown) =>
+      err instanceof Error &&
+      /unknown subscription nope/.test(err.message),
+  );
+  const models = await refreshOAuthCatalog(tempHome(), "openai-codex");
+  assert.ok(Array.isArray(models) && models.length > 0);
+  assert.ok(models.every((m) => typeof m.id === "string" && typeof m.name === "string"));
+});
+
+test("codexModelsUrl avoids stale 0.155.0 and honors newer CLI versions", () => {
+  const url = codexModelsUrl("0.155.0");
+  assert.doesNotMatch(url, /client_version=0\.155\.0/);
+  assert.match(url, /client_version=0\.999\.0/);
+  assert.equal(codexClientVersion("1.2.0"), "1.2.0");
 });

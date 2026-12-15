@@ -10,7 +10,11 @@ import {
   removeGuildMcp,
   upsertGuildMcp,
 } from "../mcp.ts";
-import { importFromGithub, importFromUrl } from "../skill-import.ts";
+import {
+  cleanSkillDescription,
+  importFromGithub,
+  importFromUrl,
+} from "../skill-import.ts";
 import type { GuildStore } from "../store.ts";
 
 export function listBench(store: GuildStore): BenchListing {
@@ -21,7 +25,14 @@ export function listBench(store: GuildStore): BenchListing {
 }
 
 export function listLibrary(store: GuildStore, kind: LibraryKind) {
-  return store.listLibrary(kind);
+  const items = store.listLibrary(kind);
+  if (kind !== "skills" && kind !== "subagents") return items;
+  return items.map((item) => {
+    const cleaned = cleanSkillDescription(item.description, item.body);
+    return cleaned === (item.description ?? "")
+      ? item
+      : { ...item, description: cleaned };
+  });
 }
 
 /** HTTP surfaces never carry `launch.env` values; see `publicMcpServer`. */

@@ -347,8 +347,9 @@ function accountCard(s, kind) {
       "</button>";
   } else {
     actions = s.connected || s.ready
-      ? '<button type="button" class="secondary" data-logout="' + s.id + '">' + t("settings.logout") + "</button>"
-      : '<button type="button" data-login="' + s.id + '">' + t("settings.connect") + "</button>";
+      ? '<button type="button" class="secondary" data-oauth-sync="' + id + '">' + t("settings.sync") + "</button>" +
+        '<button type="button" class="secondary" data-logout="' + id + '">' + t("settings.logout") + "</button>"
+      : '<button type="button" data-login="' + id + '">' + t("settings.connect") + "</button>";
   }
   const title = kind === "commandcode" ? t("settings.commandCode") : kind === "antigravity" ? t("settings.antigravity") : s.name;
   const hint = kind === "commandcode" ? t("settings.commandCodeHint") : kind === "antigravity" ? t("settings.antigravityHint") : (s.hint || "");
@@ -1082,6 +1083,12 @@ function initLoadingPick() {
   if (pick && !pick.options.length) {
     pick.innerHTML = "<option value=\"\">" + escapeHtml(t("settings.loading")) + "</option>";
   }
+  const rw = document.getElementById("reasoning-wrap");
+  if (rw) rw.hidden = true;
+  const roster = document.getElementById("roster");
+  if (roster && !roster.innerHTML) {
+    roster.innerHTML = "<p class=\"sub\">" + escapeHtml(t("settings.loading")) + "</p>";
+  }
 }
 initLoadingPick();
 async function load() {
@@ -1324,6 +1331,23 @@ document.getElementById("accounts").addEventListener("click", async (event) => {
   }
   const login = event.target.closest("[data-login]");
   const logout = event.target.closest("[data-logout]");
+  const oauthSync = event.target.closest("[data-oauth-sync]");
+  if (oauthSync) {
+    const id = oauthSync.getAttribute("data-oauth-sync");
+    oauthSync.disabled = true;
+    flash("", t("settings.syncing"));
+    try {
+      const res = await fetch("/settings/oauth/" + encodeURIComponent(id) + "/sync", { method: "POST" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { flash("error", body.error || t("settings.syncFailed")); return; }
+      data = body;
+      render();
+      flash("health", t("settings.synced", { n: body.synced || 0 }));
+    } finally {
+      oauthSync.disabled = false;
+    }
+    return;
+  }
   if (login) {
     const id = login.getAttribute("data-login");
     const res = await fetch("/settings/oauth/" + id + "/login", { method: "POST" });

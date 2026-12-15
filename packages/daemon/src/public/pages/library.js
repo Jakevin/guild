@@ -58,6 +58,39 @@ function fail(err) {
   flash.className = "error";
   flash.textContent = err && err.message ? err.message : String(err);
 }
+function cleanDesc(desc) {
+  const raw = String(desc || "").trim();
+  return /^[>|][+-]*$/.test(raw) ? "" : raw;
+}
+function mergeCatalog(primary, secondary) {
+  const out = [];
+  const bySlug = new Map();
+  const byName = new Map();
+  const push = (item) => {
+    if (!item || !item.id) return;
+    const slug = String(item.slug || "").toLowerCase();
+    const name = String(item.name || "").toLowerCase();
+    const hit = (slug && bySlug.get(slug)) || (name && byName.get(name));
+    if (hit) {
+      if (!cleanDesc(hit.description) && cleanDesc(item.description)) {
+        hit.description = cleanDesc(item.description);
+      }
+      if (!hit.path && item.path) hit.path = item.path;
+      const mergedTags = new Set([...(hit.tags || []), ...(item.tags || [])]);
+      hit.tags = [...mergedTags];
+      return;
+    }
+    const copy = Object.assign({}, item, {
+      description: cleanDesc(item.description),
+    });
+    out.push(copy);
+    if (slug) bySlug.set(slug, copy);
+    if (name) byName.set(name, copy);
+  };
+  for (const item of Array.isArray(primary) ? primary : []) push(item);
+  for (const item of Array.isArray(secondary) ? secondary : []) push(item);
+  return out;
+}
 
 function initSkills() {
   let allSkills = [];
@@ -133,7 +166,9 @@ function initSkills() {
       "</div>" +
       '<div class="skill-meta"><strong>' +
       escapeHtml(skill.name) +
-      '<span class="source-badge">' +
+      '<span class="source-badge"' +
+      (sourceTitle ? ' title="' + escapeHtml(sourceTitle) + '"' : "") +
+      ">" +
       escapeHtml(source) +
       '</span></strong><em class="lib-desc">' +
       escapeHtml(desc) +
@@ -144,11 +179,14 @@ function initSkills() {
       '<p class="used-by">' +
       who +
       "</p>" +
-      '<p class="hint"' +
-      (sourceTitle ? ' title="' + escapeHtml(sourceTitle) + '"' : "") +
-      ">" +
-      escapeHtml(source) +
-      "</p></div>" +
+      (sourceTitle
+        ? '<p class="hint mono" title="' +
+          escapeHtml(sourceTitle) +
+          '">' +
+          escapeHtml(sourceTitle) +
+          "</p>"
+        : "") +
+      "</div>" +
       (open
         ? '<pre class="lib-body">' + escapeHtml(skill.body || "") + "</pre>"
         : "") +
@@ -220,9 +258,7 @@ function initSkills() {
     fetch("/bots").then((r) => r.json()),
   ])
     .then(([skills, host, roster]) => {
-      allSkills = (Array.isArray(skills) ? skills : []).concat(
-        Array.isArray(host) ? host : [],
-      );
+      allSkills = mergeCatalog(skills, host);
       bots = Array.isArray(roster) ? roster : [];
       render();
     })
@@ -287,7 +323,9 @@ function initSubagents() {
       "</div>" +
       '<div class="skill-meta"><strong>' +
       escapeHtml(agent.name) +
-      '<span class="source-badge">' +
+      '<span class="source-badge"' +
+      (sourceTitle ? ' title="' + escapeHtml(sourceTitle) + '"' : "") +
+      ">" +
       escapeHtml(source) +
       '</span></strong><em class="lib-desc">' +
       escapeHtml(desc) +
@@ -298,11 +336,14 @@ function initSubagents() {
       '<p class="used-by">' +
       who +
       "</p>" +
-      '<p class="hint"' +
-      (sourceTitle ? ' title="' + escapeHtml(sourceTitle) + '"' : "") +
-      ">" +
-      escapeHtml(source) +
-      "</p></div>" +
+      (sourceTitle
+        ? '<p class="hint mono" title="' +
+          escapeHtml(sourceTitle) +
+          '">' +
+          escapeHtml(sourceTitle) +
+          "</p>"
+        : "") +
+      "</div>" +
       (open
         ? '<pre class="lib-body">' +
           escapeHtml(agent.body || agent.instructions || "") +
@@ -375,9 +416,7 @@ function initSubagents() {
     fetch("/library/subagents/host").then((r) => r.json()).catch(() => []),
   ])
     .then(([guild, host]) => {
-      allAgents = (Array.isArray(guild) ? guild : []).concat(
-        Array.isArray(host) ? host : [],
-      );
+      allAgents = mergeCatalog(guild, host);
       render();
     })
     .catch(fail);
@@ -429,7 +468,7 @@ function initMcp() {
       escapeHtml(server.name) +
       '<span class="source-badge">' +
       escapeHtml(server.source === "host" ? (server.host || t("library.local")) : "Guild") +
-      '</span></strong><em class="lib-desc" title="' +
+      '</span></strong><em class="lib-desc mono-cmd" title="' +
       escapeHtml(cmd) +
       '">' +
       escapeHtml(cmd) +

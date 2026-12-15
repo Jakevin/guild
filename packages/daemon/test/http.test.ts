@@ -668,6 +668,7 @@ test("home is chat and studio is the roster", () => {
   assert.match(chatCss, /body\.grok \.sidebar/);
   assert.match(chatCss, /\.nav-scroll \{[\s\S]*?overflow-y:\s*auto/);
   assert.match(chatCss, /\.nav-sec\.folded/);
+  assert.match(chatCss, /body\.grok \.nav-sec\.folded > #channels\.navlist \{\s*display:\s*none;/);
   assert.match(chatCss, /#cron-nav\.navlist \{[\s\S]*?overflow:\s*visible/);
   assert.doesNotMatch(chatCss, /data-nav-sec="dms"\],\s*\n\.nav-sec\[data-nav-sec="cron"\] \{\s*\n\s*flex:\s*1 1 0;/);
   assert.match(chatCss, /\.sec-ico/);
@@ -1529,6 +1530,25 @@ test("subscription tokens show in the model picker", async () => {
 
     const unknown = await postJson(origin, "/settings/oauth/nope/login", {});
     assert.equal(unknown.status, 400);
+
+    const unknownSync = await postJson(origin, "/settings/oauth/nope/sync", {});
+    assert.equal(unknownSync.status, 400);
+
+    const synced = await postJson(origin, "/settings/oauth/openai-codex/sync", {});
+    assert.equal(synced.status, 200);
+    const syncBody = synced.body as {
+      synced: number;
+      subscriptions: { id: string }[];
+    };
+    assert.equal(typeof syncBody.synced, "number");
+    assert.ok(syncBody.synced > 0);
+    assert.ok(syncBody.subscriptions.some((s) => s.id === "openai-codex"));
+
+    const settingsPage = await fetch(`${origin}/pages/settings.js`);
+    assert.equal(settingsPage.status, 200);
+    const settingsJs = await settingsPage.text();
+    assert.match(settingsJs, /data-oauth-sync/);
+    assert.match(settingsJs, /\/settings\/oauth\/" \+ encodeURIComponent\(id\) \+ "\/sync/);
 
     const picked = await putJson(origin, "/settings/models", {
       default: { provider: "xai-oauth", model: "grok-4.6" },

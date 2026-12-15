@@ -820,6 +820,9 @@ document.getElementById("model-btn").addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
   if (state.kind !== "dm") return;
+  if (typeof hideAttach === "function") hideAttach();
+  if (typeof hideMention === "function") hideMention();
+  if (typeof hideSlash === "function") hideSlash();
   modelPop.hidden = !modelPop.hidden;
   if (!modelPop.hidden) {
     showModelSheet("models");

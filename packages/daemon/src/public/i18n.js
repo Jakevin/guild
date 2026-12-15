@@ -744,13 +744,13 @@ function bindLocaleSwitch(root) {
   });
 }
 
-var SIDEBAR_MIN = 200;
-var SIDEBAR_DEFAULT = 292;
+var SIDEBAR_MIN = 216;
+var SIDEBAR_DEFAULT = 272;
 var SIDEBAR_KEY = "guild-sidebar-w";
 
 function sidebarMax() {
   var vw = typeof window !== "undefined" ? window.innerWidth : 1200;
-  return Math.min(560, Math.max(SIDEBAR_MIN, Math.floor(vw * 0.55)));
+  return Math.min(360, Math.max(SIDEBAR_MIN, Math.floor(vw * 0.32)));
 }
 
 function sidebarWidth() {
@@ -794,6 +794,14 @@ function bindSidebarResize() {
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
   }
+  handle.addEventListener("dblclick", function () {
+    applySidebarWidth(SIDEBAR_DEFAULT);
+    try {
+      localStorage.removeItem(SIDEBAR_KEY);
+    } catch (err) {
+      /* ignore */
+    }
+  });
   handle.addEventListener("pointerdown", function (ev) {
     if (ev.button != null && ev.button !== 0) return;
     ev.preventDefault();

@@ -25,6 +25,7 @@ import {
   pollLogin,
   refreshCodexCatalog,
   refreshCopilotCatalog,
+  refreshOAuthCatalog,
   refreshXaiCatalog,
   startLogin,
 } from "../oauth.ts";
@@ -148,6 +149,23 @@ export async function handleModelRoutes(ctx: RouteContext): Promise<boolean> {
       return true;
     }
     json(res, 200, await logoutOAuth(store.dataDir, decodeURIComponent(oauthLogout[1])));
+    return true;
+  }
+  const oauthSync = path.match(/^\/settings\/oauth\/([^/]+)\/sync$/);
+  if (oauthSync && method === "POST") {
+    if (extras.oauth === false) {
+      json(res, 503, { error: "oauth_disabled" });
+      return true;
+    }
+    const models = await refreshOAuthCatalog(
+      store.dataDir,
+      decodeURIComponent(oauthSync[1]),
+    );
+    await refreshReasoningCatalog().catch(() => {});
+    json(res, 200, {
+      ...modelsPayload(store.dataDir, extras, env),
+      synced: models.length,
+    });
     return true;
   }
 

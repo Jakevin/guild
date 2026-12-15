@@ -15,7 +15,7 @@ function replyQuoteHtml(msg) {
     '"><span class="reply-quote-who">' +
     escapeHtml(who) +
     "</span><span>" +
-    escapeHtml(previewLine(parent.body)) +
+    escapeHtml(previewLine(parent.body, { stripMarkdown: true })) +
     "</span></button>"
   );
 }
@@ -417,7 +417,7 @@ function renderAssistant(msg) {
           '</span><span class="row-title">' +
           t("trace.long") +
           '</span><span class="row-sep" aria-hidden></span><span class="row-summary">' +
-          escapeHtml(previewLine(joined)) +
+          escapeHtml(previewLine(joined, { stripMarkdown: true })) +
           "</span></summary>" +
           html +
           "</details>",

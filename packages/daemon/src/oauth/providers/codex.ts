@@ -5,9 +5,44 @@ import type { ModelEntryLite } from "../registry.ts";
 import { asRecord } from "../storage.ts";
 import { mergeLiveModels } from "./xai.ts";
 
-export const CODEX_MODELS_URL =
-  "https://chatgpt.com/backend-api/codex/models?client_version=0.155.0";
+const CODEX_MODELS_BASE = "https://chatgpt.com/backend-api/codex/models";
+export const CODEX_CLIENT_VERSION = "0.999.0";
+export const CODEX_MODELS_URL = `${CODEX_MODELS_BASE}?client_version=${CODEX_CLIENT_VERSION}`;
 export const codexCatalogAt = new Map<string, { at: number; models: ModelEntryLite[] }>();
+
+function readCodexCliClientVersion(): string {
+  try {
+    const raw = asRecord(
+      JSON.parse(readFileSync(join(homedir(), ".codex", "models_cache.json"), "utf8")),
+    );
+    return typeof raw?.client_version === "string" ? raw.client_version.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.split(".").slice(0, 3).map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.split(".").slice(0, 3).map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i += 1) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  }
+  return 0;
+}
+
+export function codexClientVersion(cacheVersion?: string): string {
+  const override = process.env.GUILD_CODEX_CLIENT_VERSION?.trim();
+  if (override) return override;
+  const candidate = cacheVersion?.trim() || readCodexCliClientVersion();
+  if (/^\d+\.\d+\.\d+/.test(candidate) && compareSemver(candidate, CODEX_CLIENT_VERSION) > 0) {
+    return candidate;
+  }
+  return CODEX_CLIENT_VERSION;
+}
+
+export function codexModelsUrl(cacheVersion?: string): string {
+  return `${CODEX_MODELS_BASE}?client_version=${encodeURIComponent(codexClientVersion(cacheVersion))}`;
+}
 
 export function parseCodexModelCatalog(raw: unknown): ModelEntryLite[] {
   const rec = asRecord(raw);

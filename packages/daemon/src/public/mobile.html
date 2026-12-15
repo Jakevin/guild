@@ -20,6 +20,7 @@
     <section class="screen" id="screen-list">
       <header class="list-head">
         <h1>Guild</h1>
+        <a class="hall-back" href="/" data-i18n="nav.chat">大廳</a>
       </header>
       <p class="hint" data-i18n="mobile.hint">
         外出時用 Tailscale 連到家裡這台 guildd（埠 7420）。
@@ -34,8 +35,10 @@
     <section class="screen" id="screen-room" hidden>
       <header class="room-head">
         <button type="button" class="back" id="back" data-i18n-title="mobile.back" data-i18n-aria="mobile.back" title="返回委託" aria-label="返回委託">‹</button>
-        <h1 id="title"></h1>
-        <div class="meta" id="subtitle"></div>
+        <div class="room-title-wrap">
+          <h1 id="title"></h1>
+          <div class="meta" id="subtitle"></div>
+        </div>
         <label class="bare-switch" id="bare-toggle" hidden data-i18n-title="bot.bareHelp" title="不含 MEMORY.md。用來試 Soul、Agent、Position 與 harness。">
           <input type="checkbox" id="bare-toggle-input" role="switch" />
           <span data-i18n="bot.bare">無痕密談</span>
@@ -49,12 +52,14 @@
           <div class="mention-pop" id="mention-pop" hidden>
             <div id="mention-results"></div>
           </div>
-          <textarea id="draft" rows="1" placeholder="輸入訊息…" data-i18n-placeholder="askAnything"></textarea>
           <div class="composer-steer" id="composer-steer" hidden></div>
-          <div class="composer-actions">
-            <button type="submit" class="send" id="send" data-i18n="send">送出</button>
-            <button type="button" class="stop-all" id="stop" hidden data-i18n="live.stop">停止</button>
-            <button type="button" class="steer" id="steer" hidden data-i18n="steer.insert">插入引導</button>
+          <div class="composer-row">
+            <textarea id="draft" rows="1" placeholder="輸入訊息…" data-i18n-placeholder="askAnything"></textarea>
+            <div class="composer-actions">
+              <button type="submit" class="send" id="send" data-i18n="send">送出</button>
+              <button type="button" class="stop-all" id="stop" hidden data-i18n="live.stop">停止</button>
+              <button type="button" class="steer" id="steer" hidden data-i18n="steer.insert">插入引導</button>
+            </div>
           </div>
         </div>
       </form>
@@ -527,7 +532,7 @@
               navRow({
                 href: "#c/" + encodeURIComponent(ch.id),
                 branch: depth > 0,
-                name: (depth ? "↳ " : "#") + ch.name,
+                name: (depth ? "↳ " : "") + ch.name,
                 when,
                 preview: last ? previewLine(last.body) : t("noActivity"),
                 busy: roomLiveRows("channel", ch.id).length > 0,

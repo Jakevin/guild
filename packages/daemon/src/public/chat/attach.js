@@ -804,6 +804,10 @@ async function runAttach(kind) {
 }
 document.getElementById("composer-plus").addEventListener("click", (event) => {
   event.stopPropagation();
+  const mp = document.getElementById("model-pop");
+  if (mp) mp.hidden = true;
+  if (typeof hideMention === "function") hideMention();
+  if (typeof hideSlash === "function") hideSlash();
   const pop = document.getElementById("attach-pop");
   if (!pop.hidden || !document.getElementById("attach-sheet").hidden) {
     hideAttach();

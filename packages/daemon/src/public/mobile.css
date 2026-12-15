@@ -135,19 +135,43 @@ textarea:focus-visible {
   z-index: 4;
   display: flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.35rem;
   min-height: calc(var(--tap) + 0.4rem);
-  padding: calc(0.55rem + env(safe-area-inset-top, 0px)) 1rem 0.55rem;
+  padding: calc(0.5rem + env(safe-area-inset-top, 0px)) 0.65rem 0.5rem;
   background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
 }
+.hall-back {
+  margin-left: auto;
+  padding: 0.36rem 0.8rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--fill);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 560;
+  text-decoration: none;
+}
+.hall-back:hover {
+  background: var(--lift);
+  text-decoration: none;
+}
+.room-title-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
 .list-head h1,
 .room-head h1 {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 0.92rem;
   font-weight: 650;
-  letter-spacing: 0.03em;
+  letter-spacing: 0;
+  line-height: 1.25;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -242,21 +266,24 @@ textarea:focus-visible {
 }
 .back {
   margin: 0;
-  min-width: var(--tap);
+  min-width: 38px;
   min-height: var(--tap);
   padding: 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: 11px;
   background: var(--fill);
   color: var(--text);
   font: inherit;
   font-size: 1.15rem;
   cursor: pointer;
+  flex: none;
 }
 .room-head .meta {
   color: var(--muted);
-  font-size: 0.78rem;
-  margin-left: auto;
+  font-size: 0.73rem;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .room-head .meta.bare {
@@ -265,11 +292,11 @@ textarea:focus-visible {
 .bare-switch {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  margin: 0;
+  gap: 0.24rem;
+  margin: 0 0 0 auto;
   min-height: var(--tap);
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.7rem;
   cursor: pointer;
   white-space: nowrap;
   user-select: none;
@@ -279,8 +306,8 @@ textarea:focus-visible {
 }
 .bare-switch input[type="checkbox"] {
   appearance: none;
-  width: 44px;
-  height: 26px;
+  width: 30px;
+  height: 18px;
   margin: 0;
   border: 0;
   border-radius: 999px;
@@ -294,25 +321,25 @@ textarea:focus-visible {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 22px;
-  height: 22px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: #fff;
 }
-.bare-switch input[type="checkbox"]:checked { background: #34c759; }
-.bare-switch input[type="checkbox"]:checked::after { transform: translateX(18px); }
+.bare-switch input[type="checkbox"]:checked { background: var(--ok); }
+.bare-switch input[type="checkbox"]:checked::after { transform: translateX(12px); }
 .bare-switch:has(input:checked) { color: var(--text); }
 .bare-clear {
   margin: 0;
   flex: none;
-  min-height: var(--tap);
-  padding: 0 0.7rem;
-  border: 0;
-  border-radius: 12px;
+  min-height: 34px;
+  padding: 0 0.44rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
   background: var(--fill);
   color: var(--muted);
   font: inherit;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -423,12 +450,12 @@ a.main-empty:hover { text-decoration: underline; }
 }
 .assistant-text code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.86em;
-  padding: 0.1em 0.35em;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--code);
-  border: 1px solid transparent;
+  font-size: 0.85em;
+  padding: 0.1em 0.38em;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--steel) 12%, var(--fill));
+  color: #ece8e0;
+  border: 1px solid color-mix(in srgb, var(--steel) 20%, var(--line));
 }
 .assistant-text .md-fence {
   margin: 0.35rem 0 0.7rem;
@@ -780,17 +807,27 @@ button[aria-busy="true"],
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 0.5rem;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.45rem;
   min-width: 0;
 }
 .composer-actions {
   display: flex;
-  gap: 0.5rem;
+  flex: none;
+  gap: 0.4rem;
 }
 .composer-actions .send,
 .composer-actions .stop-all,
 .composer-actions .steer {
-  flex: 1;
+  flex: none;
+  padding: 0 0.95rem;
+  min-height: var(--tap);
+  border-radius: 14px;
 }
 .composer-steer {
   color: var(--muted);

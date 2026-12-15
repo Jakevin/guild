@@ -26,6 +26,7 @@
         </div>
         <a href="/library" data-i18n="nav.library">工坊</a>
         <a href="/settings" data-i18n="nav.settings">模型</a>
+        <a href="/m" data-i18n="nav.mobile">外出</a>
       </nav>
       <div class="sidebar-resizer" data-i18n-title="sidebar.resize" title="拖曳調整寬度"></div>
     </aside>
@@ -49,7 +50,7 @@
           <div class="roster-grid" id="roster-grid"></div>
         </section>
         <main class="shell shell-wide" id="hire">
-          <p class="eyebrow" id="page-eyebrow">今晚</p>
+          <p class="eyebrow" id="page-eyebrow" hidden>今晚</p>
           <h1 id="page-title">招募冒險者</h1>
           <p class="lede" id="page-lede">寫好 Soul / Agent / Position，勾技能（含本機 Codex、Grok 等 CLI），請他入座。</p>
           <p id="flash" class="muted"></p>
@@ -65,10 +66,16 @@
               </div>
             </section>
             <section class="card">
-              <label>Name</label>
-              <input name="name" required placeholder="Ada" />
-              <label>Handle</label>
-              <input name="handle" required placeholder="ada" />
+              <div class="row-2">
+                <div>
+                  <label>Name</label>
+                  <input name="name" required placeholder="Ada" />
+                </div>
+                <div>
+                  <label>Handle</label>
+                  <input name="handle" required placeholder="ada" />
+                </div>
+              </div>
               <label data-i18n="studio.oneLiner">一句話</label>
               <input name="oneLiner" placeholder="這名冒險者在編制裡做什麼" data-i18n-placeholder="studio.oneLinerPh" />
               <div class="card-foot">
@@ -76,7 +83,7 @@
                 <button type="button" class="ghost" id="gen-look" hidden data-i18n="studio.genLook">生成形象</button>
                 <div class="save-row">
                   <p class="block-flash" hidden></p>
-                  <button type="button" class="save-md" data-save="identity" hidden>儲存名字</button>
+                  <button type="button" class="secondary save-md" data-save="identity" hidden>儲存名字</button>
                 </div>
               </div>
             </section>
@@ -95,7 +102,7 @@
               <input type="hidden" class="gen-name" name="soulName" />
               <div class="save-row">
                 <p class="block-flash" hidden></p>
-                <button type="button" class="save-md" data-save="soul" hidden>儲存 SOUL.md</button>
+                <button type="button" class="secondary save-md" data-save="soul" hidden>儲存 SOUL.md</button>
               </div>
             </section>
 
@@ -113,7 +120,7 @@
               <input type="hidden" class="gen-name" name="agentName" />
               <div class="save-row">
                 <p class="block-flash" hidden></p>
-                <button type="button" class="save-md" data-save="agent" hidden>儲存 AGENTS.md</button>
+                <button type="button" class="secondary save-md" data-save="agent" hidden>儲存 AGENTS.md</button>
               </div>
             </section>
 
@@ -131,7 +138,7 @@
               <input type="hidden" class="gen-name" name="positionName" />
               <div class="save-row">
                 <p class="block-flash" hidden></p>
-                <button type="button" class="save-md" data-save="position" hidden>儲存 POSITION.md</button>
+                <button type="button" class="secondary save-md" data-save="position" hidden>儲存 POSITION.md</button>
               </div>
             </section>
 

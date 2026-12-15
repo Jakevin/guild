@@ -496,6 +496,6 @@ test("chat and settings pickers fill efforts from the model, not four hardcoded 
   const settingsCss = readCssBundle(SETTINGS_CSS);
   assert.match(
     settingsCss,
-    /\.model-row \{[\s\S]*?border:\s*1px solid var\(--signal\)/,
+    /\.model-row \{[\s\S]*?border:\s*1px solid var\(--line\)/,
   );
 });

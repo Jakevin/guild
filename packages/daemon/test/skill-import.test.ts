@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  cleanSkillDescription,
   githubRawUrl,
   importFromGithub,
   parseGithubRef,
@@ -38,6 +39,14 @@ Be lazy.
   assert.match(skill.description, /Forces the laziest solution/);
   assert.match(skill.description, /coding task/);
   assert.doesNotMatch(skill.description, /^>$/);
+  assert.equal(
+    cleanSkillDescription(">", "# Ponytail\n\nYou are a lazy senior developer.\n"),
+    "You are a lazy senior developer.",
+  );
+  assert.equal(
+    cleanSkillDescription(">-", "# Loop\n\n## Parse\n\nAccept `/loop <prompt>`.\n"),
+    "Accept /loop <prompt>.",
+  );
 });
 
 test("parseGithubRef understands owner/repo and URLs", () => {

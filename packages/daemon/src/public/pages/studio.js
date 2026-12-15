@@ -13,6 +13,8 @@ const REST_CAP = 12;
 function applyStudioCopy() {
   const submit = document.getElementById("submit-btn");
   const mdSaves = document.querySelectorAll(".save-md");
+  const eyebrow = document.getElementById("page-eyebrow");
+  if (eyebrow) eyebrow.hidden = true;
   if (EDIT_ID) {
     document.getElementById("page-eyebrow").textContent = t("studio.editEyebrow");
     document.getElementById("page-title").textContent = t("studio.editTitle");
@@ -121,17 +123,29 @@ function relatedIds(id) {
 }
 function mergeSkills(guild, host) {
   const out = [];
-  const slugs = new Set();
-  const names = new Set();
+  const bySlug = new Map();
+  const byName = new Map();
+  const clean = (s) => {
+    const v = String(s || "").trim();
+    return /^[>|][+-]*$/.test(v) ? "" : v;
+  };
   const push = (skill) => {
     if (!skill || !skill.id) return;
     const slug = String(skill.slug || "").toLowerCase();
     const name = String(skill.name || "").toLowerCase();
-    if (slug && slugs.has(slug)) return;
-    if (name && names.has(name)) return;
-    if (slug) slugs.add(slug);
-    if (name) names.add(name);
-    out.push(skill);
+    const hit = (slug && bySlug.get(slug)) || (name && byName.get(name));
+    if (hit) {
+      if (!clean(hit.description) && clean(skill.description)) {
+        hit.description = clean(skill.description);
+      }
+      return;
+    }
+    const copy = Object.assign({}, skill, {
+      description: clean(skill.description),
+    });
+    if (slug) bySlug.set(slug, copy);
+    if (name) byName.set(name, copy);
+    out.push(copy);
   };
   for (const skill of Array.isArray(guild) ? guild : []) push(skill);
   for (const skill of Array.isArray(host) ? host : []) push(skill);

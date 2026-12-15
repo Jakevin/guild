@@ -28,7 +28,7 @@ function yamlField(front: string, key: string): string {
   );
   if (start < 0) return "";
   const after = lines[start].replace(new RegExp(`^${key}:\\s*`), "").trim();
-  const block = after === ">" || after === ">-" || after === "|" || after === "|-";
+  const block = /^[>|][+-]?$/.test(after);
   if (block) {
     const folded = after.startsWith(">");
     const collected: string[] = [];
@@ -58,6 +58,37 @@ function yamlField(front: string, key: string): string {
   return unquoteYaml(after);
 }
 
+export function cleanSkillDescription(
+  description: string | undefined,
+  body: string,
+): string {
+  const raw = (description || "").trim();
+  if (raw && !/^[>|][+-]*$/.test(raw)) return raw;
+  const withoutFront = String(body || "")
+    .replace(/^\uFEFF/, "")
+    .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+  const paragraphs = withoutFront
+    .replace(/```[\s\S]*?```/g, "")
+    .split(/\r?\n\s*\r?\n/);
+  for (const para of paragraphs) {
+    const lines = para
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#") && !l.startsWith("<!--"));
+    if (!lines.length) continue;
+    const joined = lines
+      .join(" ")
+      .replace(/^[-*+]\s+/, "")
+      .replace(/[*_`]+/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (joined && !/^[>|][+-]*$/.test(joined)) {
+      return joined.length > 220 ? `${joined.slice(0, 217).trimEnd()}…` : joined;
+    }
+  }
+  return "";
+}
+
 export function parseSkillMarkdown(
   text: string,
   fallbackName = "Imported skill",
@@ -78,9 +109,7 @@ export function parseSkillMarkdown(
   }
   const heading = body.match(/^#\s+(.+)$/m);
   if (name === fallbackName && heading) name = heading[1].trim();
-  if (!description) {
-    description = body.split("\n").find((line) => line.trim() && !line.startsWith("#"))?.trim() ?? "";
-  }
+  description = cleanSkillDescription(description, body);
   return { name, description, body: body.trim() };
 }
 

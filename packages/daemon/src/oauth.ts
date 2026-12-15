@@ -29,6 +29,7 @@ export {
   refreshXaiCatalog,
   refreshCodexCatalog,
   refreshCopilotCatalog,
+  refreshOAuthCatalog,
   oauthStatus,
   listSubscriptions,
   accessToken,
