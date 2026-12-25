@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import {
+  MCP_PROTOCOL_VERSION,
   callMcpTool,
   callName,
   closeMcpSessions,
+  formatMcpToolResult,
   hostMcpEnabled,
   listActiveMcp,
   listGuildMcp,
@@ -18,6 +21,8 @@ import {
   removeGuildMcp,
   upsertGuildMcp,
 } from "../src/mcp.ts";
+import { writeModelsFile } from "../src/llm.ts";
+import { spawnSubagent } from "../src/subagent.ts";
 import { executeTool } from "../src/tools.ts";
 import { closeServer, listen as listenApp } from "./app.ts";
 
@@ -374,5 +379,295 @@ test("removing an MCP server during handshake closes that child", async () => {
         }
       }
     }
+  }
+});
+
+test("publicMcpServer redacts headers values alongside env values", () => {
+  const dir = tempDir();
+  upsertGuildMcp(dir, "remote", {
+    command: "",
+    args: [],
+    url: "https://example.com/mcp",
+    env: { API_TOKEN: "env-secret-123" },
+    headers: { Authorization: "Bearer header-secret-456" },
+  });
+  const stored = listGuildMcp(dir);
+  assert.equal(stored[0].launch.headers?.Authorization, "Bearer header-secret-456");
+  const shown = publicMcpServer(stored[0]);
+  const wire = JSON.stringify(shown);
+  assert.ok(!wire.includes("header-secret-456"), wire);
+  assert.ok(!wire.includes("env-secret-123"), wire);
+  assert.equal(shown.launch.headers?.Authorization, "***");
+  assert.equal(shown.launch.env?.API_TOKEN, "***");
+  assert.equal(shown.launch.url, "https://example.com/mcp");
+  assert.throws(
+    () =>
+      upsertGuildMcp(dir, "bad", {
+        command: "",
+        args: [],
+        url: "ftp://example.com/mcp",
+      }),
+    /http/,
+  );
+});
+
+test("Streamable HTTP MCP supports JSON + SSE responses, Mcp-Session-Id, headers, and rich content", async () => {
+  const dir = tempDir();
+  const seenHeaders: Record<string, string | string[] | undefined>[] = [];
+  const methods: string[] = [];
+  let deleteSessionId: string | undefined;
+  const pngBytes = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+
+  const server = createServer((req, res) => {
+    seenHeaders.push({ ...req.headers });
+    if (req.method === "DELETE") {
+      deleteSessionId = String(req.headers["mcp-session-id"] || "");
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
+    req.on("end", () => {
+      const msg = JSON.parse(raw) as {
+        id?: number;
+        method: string;
+        params?: { name?: string; arguments?: Record<string, unknown> };
+      };
+      methods.push(msg.method);
+      if (msg.method === "initialize") {
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "mcp-session-id": "sess-42",
+        });
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              protocolVersion: MCP_PROTOCOL_VERSION,
+              capabilities: { tools: {} },
+              serverInfo: { name: "http-mock", version: "1.0.0" },
+            },
+          }),
+        );
+        return;
+      }
+      if (msg.method === "notifications/initialized") {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      if (msg.method === "tools/list") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(": keepalive\n\n");
+        res.write(
+          `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/progress", params: { progress: 1 } })}\n\n`,
+        );
+        res.write(
+          `data: ${JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              tools: [
+                {
+                  name: "inspect",
+                  description: "Inspect rich output",
+                  inputSchema: { type: "object", properties: {} },
+                },
+              ],
+            },
+          })}\n\n`,
+        );
+        res.end();
+        return;
+      }
+      if (msg.method === "tools/call") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(
+          `data: ${JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              content: [
+                { type: "text", text: "rich-ok" },
+                {
+                  type: "resource_link",
+                  name: "spec",
+                  uri: "https://example.com/spec.md",
+                  mimeType: "text/markdown",
+                },
+                {
+                  type: "resource",
+                  resource: { uri: "file:///a.txt", text: "embedded-body" },
+                },
+                {
+                  type: "image",
+                  mimeType: "image/png",
+                  data: pngBytes.toString("base64"),
+                },
+              ],
+              structuredContent: { count: 3, ok: true },
+            },
+          })}\n\n`,
+        );
+        res.end();
+        return;
+      }
+      res.writeHead(400);
+      res.end();
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  try {
+    upsertGuildMcp(dir, "http_mock", {
+      command: "",
+      args: [],
+      url: `http://127.0.0.1:${port}/mcp`,
+      env: { MOCK_TOKEN: "tok-999" },
+      headers: { Authorization: "Bearer ${MOCK_TOKEN}" },
+    });
+
+    const refs = await listMcpToolRefs(dir, tempDir());
+    assert.equal(refs.length, 1);
+    assert.equal(refs[0].callName, callName("http_mock", "inspect"));
+
+    const result = await callMcpTool(dir, refs[0].callName, {}, refs, tempDir());
+    assert.equal(result.isError, false);
+    assert.match(result.text, /rich-ok/);
+    assert.match(result.text, /\[resource_link\] spec \(https:\/\/example\.com\/spec\.md\)/);
+    assert.match(result.text, /\[resource file:\/\/\/a\.txt\]\nembedded-body/);
+    assert.match(result.text, /\{"count":3,"ok":true\}/);
+
+    const savedMatch = /saved to ([^\s\]]+)/.exec(result.text);
+    assert.ok(savedMatch, result.text);
+    assert.ok(savedMatch[1].includes(join("cache", "mcp-media")));
+    assert.deepEqual(readFileSync(savedMatch[1]), pngBytes);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(savedMatch[1]).mode & 0o777, 0o600);
+    }
+
+    assert.equal(seenHeaders[0]["mcp-protocol-version"], MCP_PROTOCOL_VERSION);
+    assert.equal(seenHeaders[0]["authorization"], "Bearer tok-999");
+    assert.match(String(seenHeaders[0]["accept"]), /application\/json/);
+    assert.match(String(seenHeaders[0]["accept"]), /text\/event-stream/);
+    assert.equal(seenHeaders[2]["mcp-session-id"], "sess-42");
+    assert.deepEqual(methods.slice(0, 4), [
+      "initialize",
+      "notifications/initialized",
+      "tools/list",
+      "tools/call",
+    ]);
+
+    closeMcpSessions();
+    await waitFor(() => deleteSessionId === "sess-42", 1000);
+    assert.equal(deleteSessionId, "sess-42");
+  } finally {
+    closeMcpSessions();
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve())),
+    );
+  }
+});
+
+test("formatMcpToolResult saves audio blobs with 0600 permissions", () => {
+  const dir = tempDir();
+  const audio = Buffer.from("ID3audio-payload");
+  const out = formatMcpToolResult(
+    {
+      content: [
+        { type: "audio", mimeType: "audio/mpeg", data: audio.toString("base64") },
+      ],
+    },
+    dir,
+  );
+  assert.equal(out.isError, false);
+  const match = /saved to ([^\s\]]+\.mp3)/.exec(out.text);
+  assert.ok(match, out.text);
+  assert.deepEqual(readFileSync(match[1]), audio);
+  if (process.platform !== "win32") {
+    assert.equal(statSync(match[1]).mode & 0o777, 0o600);
+  }
+});
+
+test("spawnSubagent forwards mcpTools only for full_access non-readOnly children", async () => {
+  const dataDir = tempDir();
+  const seenToolNames: string[][] = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => {
+      raw += c;
+    });
+    req.on("end", () => {
+      const body = JSON.parse(raw) as {
+        tools?: { function?: { name?: string } }[];
+      };
+      seenToolNames.push(
+        (body.tools || []).map((t) => t.function?.name || "").filter(Boolean),
+      );
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "done" } }],
+        }),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  const mcpTools = [
+    {
+      callName: "mcp__demo__ping",
+      server: "demo",
+      tool: "ping",
+      description: "Ping demo",
+      inputSchema: { type: "object", properties: {} },
+    },
+  ];
+  try {
+    writeModelsFile(dataDir, {
+      default: { provider: "mock", model: "m1" },
+      providers: {
+        mock: {
+          name: "mock",
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          api: "openai-completions" as const,
+          apiKey: "k",
+          models: [{ id: "m1" }],
+        },
+      },
+    });
+    const subagents = [
+      { name: "writer", slug: "writer", instructions: "write", readOnly: false },
+      { name: "reader", slug: "reader", instructions: "read", readOnly: true },
+    ];
+
+    await spawnSubagent({
+      prompt: "check",
+      name: "writer",
+      ctx: { dataDir, env: {}, sandbox: "full_access", mcpTools, subagents },
+    });
+    await spawnSubagent({
+      prompt: "check",
+      name: "reader",
+      ctx: { dataDir, env: {}, sandbox: "full_access", mcpTools, subagents },
+    });
+    await spawnSubagent({
+      prompt: "check",
+      name: "writer",
+      ctx: { dataDir, env: {}, sandbox: "workspace_write", mcpTools, subagents },
+    });
+
+    assert.ok(seenToolNames[0].includes("mcp__demo__ping"));
+    assert.ok(!seenToolNames[1].includes("mcp__demo__ping"));
+    assert.ok(!seenToolNames[2].includes("mcp__demo__ping"));
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve())),
+    );
   }
 });

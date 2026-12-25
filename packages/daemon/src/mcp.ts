@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -9,10 +10,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
+export const MCP_PROTOCOL_VERSION = "2025-11-25";
+
 export type McpLaunch = {
   command: string;
   args: string[];
   env?: Record<string, string>;
+  headers?: Record<string, string>;
   cwd?: string;
   url?: string;
 };
@@ -39,7 +43,420 @@ type Pending = {
   reject: (err: Error) => void;
 };
 
-class McpSession {
+type McpToolSummary = {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+};
+
+type McpToolCallResult = {
+  isError?: boolean;
+  structuredContent?: unknown;
+  content?: McpContentBlock[];
+};
+
+type McpContentBlock = {
+  type?: string;
+  text?: string;
+  data?: string;
+  mimeType?: string;
+  uri?: string;
+  name?: string;
+  description?: string;
+  resource?: {
+    uri?: string;
+    mimeType?: string;
+    text?: string;
+    blob?: string;
+  };
+};
+
+type McpClientSession = {
+  ensure(): Promise<void>;
+  listTools(): Promise<McpToolSummary[]>;
+  callTool(
+    name: string,
+    args: Record<string, unknown>,
+    dataDir?: string,
+  ): Promise<{ text: string; isError: boolean }>;
+  close(): void;
+};
+
+const MIME_EXT: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/svg+xml": "svg",
+  "audio/mpeg": "mp3",
+  "audio/mp3": "mp3",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/ogg": "ogg",
+  "audio/webm": "webm",
+  "audio/flac": "flac",
+  "audio/mp4": "m4a",
+  "application/pdf": "pdf",
+  "application/json": "json",
+  "text/plain": "txt",
+};
+
+function mediaExtForMime(mimeType?: string): string {
+  const norm = (mimeType || "").split(";")[0]?.trim().toLowerCase() || "";
+  if (MIME_EXT[norm]) return MIME_EXT[norm];
+  const sub = norm.split("/")[1]?.replace(/[^a-z0-9]+/g, "") || "";
+  return sub && sub.length <= 8 ? sub : "bin";
+}
+
+function saveMediaBlob(
+  dataDir: string,
+  base64: string,
+  mimeType?: string,
+): { path: string; bytes: number } {
+  const buf = Buffer.from(base64, "base64");
+  const dir = join(dataDir, "cache", "mcp-media");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(dir, 0o700);
+  } catch {
+    /* ignore */
+  }
+  const file = join(dir, `${randomUUID()}.${mediaExtForMime(mimeType)}`);
+  writeFileSync(file, buf, { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return { path: file, bytes: buf.length };
+}
+
+export function formatMcpToolResult(
+  result: McpToolCallResult,
+  dataDir?: string,
+): { text: string; isError: boolean } {
+  const parts: string[] = [];
+  for (const block of result.content || []) {
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "text" && block.text) {
+      parts.push(block.text);
+      continue;
+    }
+    if (block.type === "resource_link") {
+      const label = block.name || block.uri || "resource";
+      const uriPart = block.name && block.uri ? ` (${block.uri})` : "";
+      const mimePart = block.mimeType ? ` [${block.mimeType}]` : "";
+      const descPart = block.description ? ` — ${block.description}` : "";
+      parts.push(`[resource_link] ${label}${uriPart}${mimePart}${descPart}`);
+      continue;
+    }
+    if (block.type === "resource" && block.resource) {
+      const res = block.resource;
+      const uri = res.uri || "embedded";
+      if (typeof res.text === "string" && res.text) {
+        parts.push(`[resource ${uri}]\n${res.text}`);
+      } else if (typeof res.blob === "string" && res.blob) {
+        const mime = res.mimeType || "application/octet-stream";
+        if (dataDir) {
+          const saved = saveMediaBlob(dataDir, res.blob, mime);
+          parts.push(
+            `[resource blob ${uri} ${mime} (${saved.bytes} bytes) saved to ${saved.path}]`,
+          );
+        } else {
+          const bytes = Buffer.from(res.blob, "base64").length;
+          parts.push(`[resource blob ${uri} ${mime} (${bytes} bytes)]`);
+        }
+      } else {
+        parts.push(`[resource ${uri}]`);
+      }
+      continue;
+    }
+    if ((block.type === "image" || block.type === "audio") && block.data) {
+      const mime = block.mimeType || `${block.type}/octet-stream`;
+      if (dataDir) {
+        const saved = saveMediaBlob(dataDir, block.data, mime);
+        parts.push(
+          `[${block.type} ${mime} (${saved.bytes} bytes) saved to ${saved.path}]`,
+        );
+      } else {
+        const bytes = Buffer.from(block.data, "base64").length;
+        parts.push(`[${block.type} ${mime} (${bytes} bytes)]`);
+      }
+    }
+  }
+  if (result.structuredContent !== undefined) {
+    parts.push(JSON.stringify(result.structuredContent));
+  }
+  const text = parts.join("\n").trim();
+  return {
+    text: text || (result.isError ? "mcp tool failed" : "(empty)"),
+    isError: Boolean(result.isError),
+  };
+}
+
+function isHttpUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function resolveHeaderValue(
+  value: string,
+  env?: Record<string, string>,
+): string {
+  return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, key: string) => {
+    if (env && typeof env[key] === "string") return env[key];
+    return typeof process.env[key] === "string" ? process.env[key]! : "";
+  });
+}
+
+type JsonRpcMessage = {
+  id?: number | string | null;
+  result?: unknown;
+  error?: { message?: string; code?: number };
+};
+
+function parseRpcPayload(
+  raw: unknown,
+  expectedId: number,
+): JsonRpcMessage | null {
+  if (Array.isArray(raw)) {
+    const found = raw.find(
+      (item) =>
+        item &&
+        typeof item === "object" &&
+        (item as JsonRpcMessage).id === expectedId,
+    );
+    return (found as JsonRpcMessage) || null;
+  }
+  if (raw && typeof raw === "object") {
+    return raw as JsonRpcMessage;
+  }
+  return null;
+}
+
+async function readSseRpcResult(
+  body: ReadableStream<Uint8Array>,
+  expectedId: number,
+): Promise<JsonRpcMessage> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buf = "";
+  let dataLines: string[] = [];
+  let lastMsg: JsonRpcMessage | null = null;
+
+  const flushEvent = (): JsonRpcMessage | null => {
+    if (!dataLines.length) return null;
+    const payload = dataLines.join("\n").trim();
+    dataLines = [];
+    if (!payload || payload === "[DONE]") return null;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return null;
+    }
+    const msg = parseRpcPayload(parsed, expectedId);
+    if (!msg) return null;
+    if (msg.id === expectedId) return msg;
+    if (msg.id !== undefined) lastMsg = msg;
+    return null;
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
+        if (line === "") {
+          const hit = flushEvent();
+          if (hit) {
+            await reader.cancel().catch(() => {});
+            return hit;
+          }
+          continue;
+        }
+        if (line.startsWith(":")) continue;
+        if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).replace(/^ /, ""));
+        }
+      }
+    }
+    buf += decoder.decode();
+    if (buf.startsWith("data:")) {
+      dataLines.push(buf.slice(5).replace(/^ /, ""));
+    }
+    const finalHit = flushEvent();
+    if (finalHit) return finalHit;
+    if (lastMsg) return lastMsg;
+    throw new Error("mcp sse stream ended without response");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+class HttpMcpSession implements McpClientSession {
+  private readonly url: string;
+  private readonly launch: McpLaunch;
+  private nextId = 1;
+  private sessionId?: string;
+  private closed = false;
+  private readonly controllers = new Set<AbortController>();
+  private readonly ready: Promise<void>;
+
+  constructor(launch: McpLaunch) {
+    if (!launch.url || !isHttpUrl(launch.url)) {
+      throw new Error("invalid MCP url");
+    }
+    this.url = launch.url;
+    this.launch = launch;
+    this.ready = this.handshake();
+  }
+
+  private buildHeaders(): Headers {
+    const headers = new Headers();
+    headers.set("Accept", "application/json, text/event-stream");
+    headers.set("Content-Type", "application/json");
+    headers.set("MCP-Protocol-Version", MCP_PROTOCOL_VERSION);
+    if (this.sessionId) {
+      headers.set("Mcp-Session-Id", this.sessionId);
+    }
+    for (const [key, value] of Object.entries(this.launch.headers || {})) {
+      if (typeof value !== "string" || !key.trim()) continue;
+      headers.set(key, resolveHeaderValue(value, this.launch.env));
+    }
+    return headers;
+  }
+
+  private async handshake(): Promise<void> {
+    await this.request("initialize", {
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: "guild", version: "0.0.1" },
+    });
+    await this.notify("notifications/initialized");
+  }
+
+  async ensure(): Promise<void> {
+    await this.ready;
+  }
+
+  async listTools(): Promise<McpToolSummary[]> {
+    await this.ready;
+    const result = (await this.request("tools/list", {})) as {
+      tools?: McpToolSummary[];
+    };
+    return Array.isArray(result?.tools) ? result.tools : [];
+  }
+
+  async callTool(
+    name: string,
+    args: Record<string, unknown>,
+    dataDir?: string,
+  ): Promise<{ text: string; isError: boolean }> {
+    await this.ready;
+    const result = (await this.request("tools/call", {
+      name,
+      arguments: args,
+    })) as McpToolCallResult;
+    return formatMcpToolResult(result || {}, dataDir);
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const ctrl of this.controllers) {
+      try {
+        ctrl.abort();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.controllers.clear();
+    if (this.sessionId) {
+      const headers = this.buildHeaders();
+      headers.delete("Accept");
+      headers.delete("Content-Type");
+      this.sessionId = undefined;
+      fetch(this.url, {
+        method: "DELETE",
+        headers,
+      }).catch(() => {});
+    }
+  }
+
+  private async notify(method: string, params?: unknown): Promise<void> {
+    if (this.closed) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8_000);
+    this.controllers.add(ctrl);
+    try {
+      const res = await fetch(this.url, {
+        method: "POST",
+        headers: this.buildHeaders(),
+        body: JSON.stringify({ jsonrpc: "2.0", method, params }),
+        signal: ctrl.signal,
+      });
+      const sid = res.headers.get("mcp-session-id");
+      if (sid) this.sessionId = sid;
+      await res.body?.cancel().catch(() => {});
+    } catch {
+      /* best-effort notification */
+    } finally {
+      clearTimeout(timer);
+      this.controllers.delete(ctrl);
+    }
+  }
+
+  private async request(method: string, params: unknown): Promise<unknown> {
+    if (this.closed) throw new Error("mcp session closed");
+    const id = this.nextId++;
+    const timeoutMs = method === "tools/call" ? 300_000 : 8_000;
+    const ctrl = new AbortController();
+    const timer = setTimeout(
+      () => ctrl.abort(new Error(`mcp timeout: ${method}`)),
+      timeoutMs,
+    );
+    this.controllers.add(ctrl);
+    try {
+      const res = await fetch(this.url, {
+        method: "POST",
+        headers: this.buildHeaders(),
+        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+        signal: ctrl.signal,
+      });
+      const sid = res.headers.get("mcp-session-id");
+      if (sid) this.sessionId = sid;
+      if (!res.ok) {
+        const detail = (await res.text().catch(() => "")).slice(0, 300).trim();
+        throw new Error(
+          `mcp http ${res.status}${detail ? `: ${detail}` : ""}`,
+        );
+      }
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      let msg: JsonRpcMessage | null;
+      if (ct.includes("text/event-stream") && res.body) {
+        msg = await readSseRpcResult(res.body, id);
+      } else {
+        const json = (await res.json()) as unknown;
+        msg = parseRpcPayload(json, id);
+      }
+      if (!msg) throw new Error(`mcp empty response: ${method}`);
+      if (msg.error) {
+        throw new Error(msg.error.message || "mcp error");
+      }
+      return msg.result;
+    } finally {
+      clearTimeout(timer);
+      this.controllers.delete(ctrl);
+    }
+  }
+}
+
+class McpSession implements McpClientSession {
   private readonly child: ChildProcessWithoutNullStreams;
   private buf = Buffer.alloc(0);
   private nextId = 1;
@@ -110,24 +527,14 @@ class McpSession {
   async callTool(
     name: string,
     args: Record<string, unknown>,
+    dataDir?: string,
   ): Promise<{ text: string; isError: boolean }> {
     await this.ready;
     const result = (await this.request("tools/call", {
       name,
       arguments: args,
-    })) as {
-      isError?: boolean;
-      content?: { type?: string; text?: string }[];
-    };
-    const text = (result.content || [])
-      .filter((part) => part && part.type === "text" && part.text)
-      .map((part) => part.text)
-      .join("\n")
-      .trim();
-    return {
-      text: text || (result.isError ? "mcp tool failed" : "(empty)"),
-      isError: Boolean(result.isError),
-    };
+    })) as McpToolCallResult;
+    return formatMcpToolResult(result || {}, dataDir);
   }
 
   close(): void {
@@ -224,11 +631,11 @@ class McpSession {
 }
 
 type InflightSession = {
-  session: McpSession;
-  ready: Promise<McpSession>;
+  session: McpClientSession;
+  ready: Promise<McpClientSession>;
 };
 
-const sessions = new Map<string, McpSession>();
+const sessions = new Map<string, McpClientSession>();
 const pendingSessions = new Map<string, InflightSession>();
 
 const REDACTED_ENV_VALUE = "***";
@@ -263,19 +670,28 @@ export function writeMcpFile(
 }
 
 /**
- * The wire shape for HTTP. `launch.env` holds API keys, so every value becomes
- * a placeholder; the keys stay so the UI can still show that env is set.
- * Spawning keeps using the full launch from `listGuildMcp` / `listActiveMcp`.
+ * The wire shape for HTTP. `launch.env` and `launch.headers` can hold API keys
+ * or auth tokens, so every value becomes a placeholder; the keys stay so the UI
+ * can still show that they are set.
+ * Spawning/fetching keeps using the full launch from `listGuildMcp` / `listActiveMcp`.
  */
 export function publicMcpServer(server: McpServer): McpServer {
-  const env = server.launch?.env;
   const launch: McpLaunch = { ...server.launch };
+  const env = server.launch?.env;
   if (env && Object.keys(env).length) {
     launch.env = Object.fromEntries(
       Object.keys(env).map((key) => [key, REDACTED_ENV_VALUE]),
     );
   } else {
     delete launch.env;
+  }
+  const headers = server.launch?.headers;
+  if (headers && Object.keys(headers).length) {
+    launch.headers = Object.fromEntries(
+      Object.keys(headers).map((key) => [key, REDACTED_ENV_VALUE]),
+    );
+  } else {
+    delete launch.headers;
   }
   return { ...server, launch };
 }
@@ -296,16 +712,25 @@ export function upsertGuildMcp(
   launch: McpLaunch,
 ): McpServer {
   const slug = sanitize(name) || "server";
-  if (launch.url && !launch.command.trim()) {
-    throw new Error("stdio MCP needs a command (HTTP MCP is not wired yet)");
+  const url = (launch.url || "").trim();
+  const command = (launch.command || "").trim();
+  if (url) {
+    if (!isHttpUrl(url)) {
+      throw new Error("MCP url must be http:// or https://");
+    }
+  } else if (!command) {
+    throw new Error("command or url is required");
   }
-  if (!launch.command.trim()) throw new Error("command is required");
   const current = readMcpFile(dataDir);
   current[slug] = {
-    command: launch.command.trim(),
-    args: launch.args || [],
+    command: url ? "" : command,
+    args: url ? [] : launch.args || [],
+    ...(url ? { url } : {}),
     ...(launch.env && Object.keys(launch.env).length ? { env: launch.env } : {}),
-    ...(launch.cwd ? { cwd: launch.cwd } : {}),
+    ...(launch.headers && Object.keys(launch.headers).length
+      ? { headers: launch.headers }
+      : {}),
+    ...(!url && launch.cwd ? { cwd: launch.cwd } : {}),
   };
   writeMcpFile(dataDir, current);
   dropSession(slug);
@@ -388,7 +813,9 @@ export async function listMcpToolRefs(
 ): Promise<McpToolRef[]> {
   const listed = await Promise.all(
     listActiveMcp(dataDir, home, env).map(async (server) => {
-      if (server.launch.url && !server.launch.command) return [];
+      if (server.launch.url && !isHttpUrl(server.launch.url) && !server.launch.command) {
+        return [];
+      }
       try {
         const session = await sessionFor(server);
         const tools = await session.listTools();
@@ -424,7 +851,7 @@ export async function callMcpTool(
   if (!server) return { text: `mcp server not connected: ${ref.server}`, isError: true };
   try {
     const session = await sessionFor(server);
-    return await session.callTool(ref.tool, args);
+    return await session.callTool(ref.tool, args, dataDir);
   } catch (error) {
     dropSession(server.name);
     return {
@@ -453,12 +880,15 @@ function parseCallName(
   };
 }
 
-async function sessionFor(server: McpServer): Promise<McpSession> {
+async function sessionFor(server: McpServer): Promise<McpClientSession> {
   const hit = sessions.get(server.name);
   if (hit) return hit;
   const inflight = pendingSessions.get(server.name);
   if (inflight) return inflight.ready;
-  const session = new McpSession(server.launch);
+  const session: McpClientSession =
+    server.launch.url && (!server.launch.command || isHttpUrl(server.launch.url))
+      ? new HttpMcpSession(server.launch)
+      : new McpSession(server.launch);
   let entry!: InflightSession;
   const ready = (async () => {
     try {
@@ -535,9 +965,17 @@ function asLaunch(value: unknown): McpLaunch | null {
           ),
         )
       : undefined;
+  const headers =
+    rec.headers && typeof rec.headers === "object" && !Array.isArray(rec.headers)
+      ? Object.fromEntries(
+          Object.entries(rec.headers as Record<string, unknown>).filter(
+            (entry): entry is [string, string] => typeof entry[1] === "string",
+          ),
+        )
+      : undefined;
   const cwd = typeof rec.cwd === "string" ? rec.cwd : undefined;
   if (!command && !url) return null;
-  return { command, args, env, cwd, url: url || undefined };
+  return { command, args, env, headers, cwd, url: url || undefined };
 }
 
 function readJsonMcp(file: string, host: string): McpServer[] {
@@ -589,9 +1027,15 @@ function readCodexMcp(file: string, host: string): McpServer[] {
       if (!blocks.has(current)) blocks.set(current, {});
       continue;
     }
-    if (current && /^[a-zA-Z0-9_]+\s*=/.test(line)) {
+    const headersHeader = line.match(/^\[mcp_servers\.([^\]]+)\.(?:http_)?headers\]$/);
+    if (headersHeader) {
+      current = `${headersHeader[1]}__headers`;
+      if (!blocks.has(current)) blocks.set(current, {});
+      continue;
+    }
+    if (current && /^[a-zA-Z0-9_"-]+\s*=/.test(line)) {
       const eq = line.indexOf("=");
-      const key = line.slice(0, eq).trim();
+      const key = unquote(line.slice(0, eq).trim());
       const val = line.slice(eq + 1).trim();
       blocks.get(current)![key] = val;
     }
@@ -599,11 +1043,15 @@ function readCodexMcp(file: string, host: string): McpServer[] {
   }
   const out: McpServer[] = [];
   for (const [name, fields] of blocks) {
-    if (name.endsWith("__env")) continue;
+    if (name.endsWith("__env") || name.endsWith("__headers")) continue;
     const envBlock = blocks.get(`${name}__env`) || {};
+    const headersBlock = blocks.get(`${name}__headers`) || {};
     const command = unquote(fields.command || "");
     const url = unquote(fields.url || "");
     if (!command && !url) continue;
+    const headers = Object.fromEntries(
+      Object.entries(headersBlock).map(([key, value]) => [key, unquote(value)]),
+    );
     out.push({
       id: `${host.toLowerCase()}:${name}`,
       name,
@@ -615,6 +1063,7 @@ function readCodexMcp(file: string, host: string): McpServer[] {
         env: Object.fromEntries(
           Object.entries(envBlock).map(([key, value]) => [key, unquote(value)]),
         ),
+        ...(Object.keys(headers).length ? { headers } : {}),
         url: url || undefined,
       },
       enabled: false,

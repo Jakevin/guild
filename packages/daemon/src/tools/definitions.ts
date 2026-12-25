@@ -367,6 +367,13 @@ export function guildTools(
         is_background: Type.Optional(
           Type.Boolean({ description: "Alias of background (Devin)" }),
         ),
+        isolate: Type.Optional(
+          Type.String({
+            enum: ["worktree"],
+            description:
+              'Optional "worktree" to isolate the subagent in a git worktree (falls back with a warning if workspace is not a git repo).',
+          }),
+        ),
         tasks: Type.Optional(
           Type.Array(
             Type.Object({
@@ -377,6 +384,7 @@ export function guildTools(
               profile: Type.Optional(Type.String()),
               description: Type.Optional(Type.String()),
               title: Type.Optional(Type.String()),
+              isolate: Type.Optional(Type.String({ enum: ["worktree"] })),
             }),
             {
               description:

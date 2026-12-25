@@ -2,6 +2,14 @@ import type { HealthResponse } from "@guild/protocol";
 import { StoreError } from "../errors.ts";
 import { mergeQuestMemory } from "../memory.ts";
 import { GuildStore, isBareDmId } from "../store.ts";
+import {
+  createWorktree,
+  isGitRepo,
+  isWorktreeDirty,
+  listWorktrees,
+  removeWorktree,
+  safeWorktreeId,
+} from "../worktree.ts";
 
 export function healthPayload(): HealthResponse {
   return {
@@ -88,13 +96,33 @@ export function createChannel(store: GuildStore, name: string) {
   return store.createChannel(name);
 }
 
+export function branchWorktreeId(branchId: string): string {
+  const sanitized = branchId
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "")
+    .slice(0, 56);
+  return safeWorktreeId(`branch-${sanitized || "wt"}`);
+}
+
 export function createBranch(
   store: GuildStore,
   parentId: string,
   messageId: string,
   name?: string,
+  opts?: { isolate?: "worktree"; workspace?: string },
 ) {
-  return store.createBranch(parentId, messageId, name);
+  const room = store.createBranch(parentId, messageId, name);
+  if (opts?.isolate !== "worktree") return room;
+  const workspace = opts.workspace?.trim();
+  if (!workspace || !isGitRepo(workspace)) {
+    return {
+      ...room,
+      worktreeWarning:
+        "workspace is not a git repo; branch created without worktree",
+    };
+  }
+  const wt = createWorktree(store.dataDir, branchWorktreeId(room.id), workspace);
+  return { ...room, worktreePath: wt.path };
 }
 
 export function deleteChannel(store: GuildStore, id: string) {
@@ -110,6 +138,7 @@ export async function closeBranch(
   id: string,
   merge = false,
   env: NodeJS.ProcessEnv = process.env,
+  opts?: { workspace?: string },
 ) {
   const room = store.getRoom(id);
   if (!room) throw new StoreError(404, "channel not found");
@@ -121,7 +150,7 @@ export async function closeBranch(
     for (const child of store
       .listChannels()
       .filter((item) => item.parentId === id)) {
-      await closeBranch(store, child.id, true, env);
+      await closeBranch(store, child.id, true, env, opts);
     }
     await mergeQuestMemory({
       store,
@@ -132,6 +161,28 @@ export async function closeBranch(
     });
   }
   store.deleteChannel(id);
+  const wtId = branchWorktreeId(id);
+  const wt = listWorktrees(store.dataDir).find((entry) => entry.id === wtId);
+  if (wt) {
+    if (isWorktreeDirty(wt.path)) {
+      return {
+        ok: true as const,
+        id,
+        parentId: parent.id,
+        merged: Boolean(merge),
+        worktreePath: wt.path,
+        worktreeDirty: true,
+      };
+    }
+    removeWorktree(wt.path, opts?.workspace);
+    return {
+      ok: true as const,
+      id,
+      parentId: parent.id,
+      merged: Boolean(merge),
+      worktreeRemoved: true,
+    };
+  }
   return { ok: true as const, id, parentId: parent.id, merged: Boolean(merge) };
 }
 

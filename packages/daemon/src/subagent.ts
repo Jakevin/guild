@@ -3,6 +3,12 @@ import { parseAgentFile } from "./agent-file.ts";
 import { listHostAgents, type HostAgent } from "./host-agents.ts";
 import type { LibraryItem } from "@guild/protocol";
 import { parseSandbox, type Sandbox } from "./workspace.ts";
+import {
+  createWorktree,
+  isGitRepo,
+  isWorktreeDirty,
+  removeWorktree,
+} from "./worktree.ts";
 import { hostContext } from "./tools/format.ts";
 import { clipToolOutput } from "./tools/executors.ts";
 import { EMPTY_AFTER_TOOLS, TOOL_LOOP_EXHAUSTED } from "./tools/definitions.ts";
@@ -125,6 +131,7 @@ export type SpawnJob = {
   prompt: string;
   name: string;
   description: string;
+  isolate?: "worktree";
 };
 
 /** Devin luna-explore / Pi scout → Guild explorer. */
@@ -158,7 +165,8 @@ function oneJob(raw: Record<string, unknown>): SpawnJob {
     String(raw.profile || raw.name || raw.agent || raw.subagent_type || ""),
   );
   const description = String(raw.title || raw.description || "").trim();
-  return { prompt, name, description };
+  const isolate = raw.isolate === "worktree" ? "worktree" : undefined;
+  return { prompt, name, description, ...(isolate ? { isolate } : {}) };
 }
 
 function handlesOf(ctx: ToolContext) {
@@ -330,6 +338,7 @@ export async function spawnSubagent(input: {
   prompt: string;
   name?: string;
   description?: string;
+  isolate?: "worktree";
   ctx: ToolContext;
 }): Promise<ToolOutcome> {
   if ((input.ctx.spawnDepth ?? 0) >= 1) {
@@ -347,44 +356,103 @@ export async function spawnSubagent(input: {
     : listSpawnRefs([]);
   const agent = resolveSubagent(input.name || "worker", agents);
   const child = childSpawnPolicy(input.ctx.sandbox, agent.readOnly);
+  // Least-privilege MCP forwarding: only when child is full_access, not read-only,
+  // and strictly scoped to the parent's mcpTools.
+  const childMcpTools =
+    child.sandbox === "full_access" &&
+    !agent.readOnly &&
+    input.ctx.mcpTools?.length
+      ? [...input.ctx.mcpTools]
+      : undefined;
+
+  let workspace = input.ctx.workspace;
+  let worktreePath: string | null = null;
+  let worktreeRepo: string | null = null;
+  const notes: string[] = [];
+  if (input.isolate === "worktree") {
+    if (!workspace || !isGitRepo(workspace)) {
+      notes.push(
+        `Warning: isolate=worktree requested, but workspace is not a git repo; ran in shared workspace.`,
+      );
+    } else if (child.allowWrite) {
+      try {
+        const wt = createWorktree(
+          dataDir,
+          `spawn-${randomUUID().slice(0, 8)}`,
+          workspace,
+        );
+        worktreePath = wt.path;
+        worktreeRepo = wt.repoRoot;
+        workspace = wt.path;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        notes.push(
+          `Warning: failed to create git worktree (${msg}); ran in shared workspace.`,
+        );
+      }
+    }
+  }
+
   const { llmComplete } = await import("./llm.ts");
   const label = (input.description || agent.name).trim();
   const system = [
     agent.instructions,
     hostContext(),
     child.allowWrite ? CHILD_TOOLS : CHILD_TOOLS_RO,
+    childMcpTools?.length
+      ? `Connected MCP tools available: ${childMcpTools.map((t) => t.callName).join(", ")}.`
+      : "",
+    worktreePath ? `Isolated git worktree: ${worktreePath}` : "",
   ]
     .filter(Boolean)
     .join("\n\n");
-  const result = await llmComplete({
-    dataDir,
-    env: input.ctx.env,
-    system,
-    messages: [{ role: "user", content: prompt }],
-    temperature: 0.3,
-    role: "spawn",
-    tools: true,
-    skills: input.ctx.skills,
-    toolCtx: {
-      skills: input.ctx.skills,
-      subagents: agents,
+
+  let result: Awaited<ReturnType<typeof llmComplete>>;
+  try {
+    result = await llmComplete({
       dataDir,
       env: input.ctx.env,
-      spawnDepth: 1,
-      allowWrite: child.allowWrite,
-      sandbox: child.sandbox,
-      workspace: input.ctx.workspace,
-      roomId: input.ctx.roomId,
-      botId: input.ctx.botId,
-      cronRun: input.ctx.cronRun,
-      dispatch: input.ctx.dispatch,
-      signal: input.ctx.signal,
-      onProgress: input.ctx.onProgress,
-      askComputer: input.ctx.askComputer,
-    },
-  });
+      system,
+      messages: [{ role: "user", content: prompt }],
+      temperature: 0.3,
+      role: "spawn",
+      tools: true,
+      skills: input.ctx.skills,
+      toolCtx: {
+        skills: input.ctx.skills,
+        subagents: agents,
+        dataDir,
+        env: input.ctx.env,
+        spawnDepth: 1,
+        allowWrite: child.allowWrite,
+        sandbox: child.sandbox,
+        workspace,
+        mcpTools: childMcpTools,
+        roomId: input.ctx.roomId,
+        botId: input.ctx.botId,
+        cronRun: input.ctx.cronRun,
+        dispatch: input.ctx.dispatch,
+        signal: input.ctx.signal,
+        onProgress: input.ctx.onProgress,
+        askComputer: input.ctx.askComputer,
+      },
+    });
+  } finally {
+    if (worktreePath && worktreeRepo) {
+      if (isWorktreeDirty(worktreePath)) {
+        notes.push(
+          `Worktree kept with uncommitted changes: ${worktreePath}`,
+        );
+      } else {
+        removeWorktree(worktreePath, worktreeRepo);
+      }
+    }
+  }
   if (!result) {
-    return { text: "subagent had no model available", isError: true };
+    return {
+      text: ["subagent had no model available", ...notes].join("\n"),
+      isError: true,
+    };
   }
   const body = result.text.trim() || "(empty)";
   const clipped = clipToolOutput(body, {
@@ -396,8 +464,9 @@ export async function spawnSubagent(input: {
     body === TOOL_LOOP_EXHAUSTED ||
     body === EMPTY_AFTER_TOOLS ||
     body === "(empty)";
+  const footer = notes.length ? `\n\n${notes.join("\n")}` : "";
   return {
-    text: `# ${label}\nagent: ${agent.name}${agent.readOnly ? " · read-only" : ""}\nmodel: ${result.model}\n\n${clipped}`,
+    text: `# ${label}\nagent: ${agent.name}${agent.readOnly ? " · read-only" : ""}\nmodel: ${result.model}\n\n${clipped}${footer}`,
     isError: exhausted,
   };
 }
