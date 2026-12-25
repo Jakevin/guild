@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,16 +20,20 @@ import {
   runSpawnJobs,
   spawnJobs,
   spawnProfile,
+  spawnSubagent,
 } from "../src/subagent.ts";
 import { IMAGE_GEN_TIMEOUT_MS, isSafeGeneratedName } from "../src/image-gen.ts";
 import { AUX_ROLES, llmComplete, resolveLlm, writeModelsFile } from "../src/llm.ts";
 import {
   builtinExecute,
+  cleanupToolOutputCache,
+  clipToolOutput,
   executeTool,
   formatToolTranscript,
   hostContext,
   MAX_TOOL_ROUNDS,
   SPAWN_TOOL_ROUNDS,
+  SPILL_TTL_MS,
   nextToolRound,
   openaiTools,
   parseToolArgs,
@@ -872,6 +884,137 @@ test("run clips stdout before appending the exit code", async () => {
   assert.match(result.text, /\[exit code: 7\]/);
   assert.match(result.text, /truncated/);
   assert.ok(result.text.length < 17000);
+});
+
+test("clipToolOutput spills redacted full output with mode 0600 and head+tail preview", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "guild-spill-"));
+  const secret = "sk-supersecretvalue123456";
+  const head = `HEAD-${"a".repeat(10_500)}`;
+  const mid = `MID ${secret} ${"b".repeat(8_000)}`;
+  const tail = `${"c".repeat(4_500)}-TAIL`;
+  const clipped = clipToolOutput(`${head}\n${mid}\n${tail}`, {
+    dataDir,
+    roomId: "../../escape-room",
+  });
+  assert.match(clipped, /^HEAD-/);
+  assert.match(clipped, /-TAIL$/);
+  assert.doesNotMatch(clipped, new RegExp(secret));
+  const match = /full output saved to ([^\s(]+)/.exec(clipped);
+  assert.ok(match, clipped);
+  const spillPath = match[1];
+  assert.ok(spillPath.startsWith(join(dataDir, "cache", "tool-output")));
+  assert.ok(!spillPath.includes(".."));
+  assert.equal(existsSync(spillPath), true);
+  if (process.platform !== "win32") {
+    assert.equal(statSync(spillPath).mode & 0o777, 0o600);
+  }
+  const saved = readFileSync(spillPath, "utf8");
+  assert.ok(saved.includes("HEAD-"));
+  assert.ok(saved.includes("-TAIL"));
+  assert.ok(saved.includes("[redacted-key]"));
+  assert.ok(!saved.includes(secret));
+});
+
+test("run with dataDir spills output, redacts secrets, and preserves exit code", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "guild-run-spill-"));
+  const secret = "sk-runsecret9876543210";
+  const result = await executeTool(
+    "run",
+    {
+      command: `python3 -c 'import sys; sys.stdout.write("START-" + "x" * 18000 + " ${secret} " + "-END"); sys.exit(3)'`,
+    },
+    { dataDir, roomId: "room-42", sandbox: "full_access" },
+  );
+  assert.equal(result.isError, false);
+  assert.match(result.text, /^START-/);
+  assert.match(result.text, /-END/);
+  assert.match(result.text, /\[exit code: 3\]/);
+  assert.doesNotMatch(result.text, new RegExp(secret));
+  const match = /full output saved to ([^\s(]+)/.exec(result.text);
+  assert.ok(match, result.text);
+  const saved = readFileSync(match[1], "utf8");
+  assert.ok(saved.includes("[redacted-key]"));
+  assert.ok(!saved.includes(secret));
+  assert.ok(match[1].includes(join("cache", "tool-output", "room-42")));
+
+  const inline = await executeTool(
+    "run",
+    { command: `printf 'Bearer abcdefghijklmnop\\n'` },
+    { dataDir, roomId: "room-42", sandbox: "full_access" },
+  );
+  assert.doesNotMatch(inline.text, /abcdefghijklmnop/);
+  assert.match(inline.text, /Bearer \[redacted\]/);
+});
+
+test("cleanupToolOutputCache deletes expired spill logs and keeps fresh ones", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "guild-spill-clean-"));
+  const oldDir = join(dataDir, "cache", "tool-output", "old-room");
+  const keepDir = join(dataDir, "cache", "tool-output", "live-room");
+  mkdirSync(oldDir, { recursive: true });
+  mkdirSync(keepDir, { recursive: true });
+  const oldFile = join(oldDir, "1-aaaa.log");
+  const freshFile = join(keepDir, "2-bbbb.log");
+  writeFileSync(oldFile, "old");
+  writeFileSync(freshFile, "fresh");
+  const expired = new Date(Date.now() - SPILL_TTL_MS - 60_000);
+  utimesSync(oldFile, expired, expired);
+  const removed = cleanupToolOutputCache(dataDir);
+  assert.equal(removed, 1);
+  assert.equal(existsSync(oldFile), false);
+  assert.equal(existsSync(oldDir), false);
+  assert.equal(existsSync(freshFile), true);
+});
+
+test("spawnSubagent spills oversized output with redaction and path notice", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "guild-subagent-spill-"));
+  const secret = "sk-subagentsecret12345";
+  const bigReply = `SUB_HEAD-${"z".repeat(12_000)} ${secret} ${"w".repeat(8_000)}-SUB_TAIL`;
+  const server = createServer((_req, res) => {
+    res.setHeader("content-type", "application/json");
+    res.end(
+      JSON.stringify({
+        choices: [{ message: { role: "assistant", content: bigReply } }],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  try {
+    writeModelsFile(dataDir, {
+      default: { provider: "mock", model: "m1" },
+      providers: {
+        mock: {
+          name: "mock",
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          api: "openai-completions" as const,
+          apiKey: "k",
+          models: [{ id: "m1" }],
+        },
+      },
+    });
+    const out = await spawnSubagent({
+      prompt: "summarize",
+      name: "explorer",
+      ctx: { dataDir, roomId: "sub-room", env: {}, sandbox: "full_access" },
+    });
+    assert.equal(out.isError, false);
+    assert.match(out.text, /SUB_HEAD-/);
+    assert.match(out.text, /-SUB_TAIL/);
+    assert.doesNotMatch(out.text, new RegExp(secret));
+    const match = /full output saved to ([^\s(]+)/.exec(out.text);
+    assert.ok(match, out.text);
+    assert.equal(existsSync(match[1]), true);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(match[1]).mode & 0o777, 0o600);
+    }
+    const saved = readFileSync(match[1], "utf8");
+    assert.ok(saved.includes("[redacted-key]"));
+    assert.ok(!saved.includes(secret));
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve())),
+    );
+  }
 });
 
 test("executeTool keeps dispatch on the ctx passed to plugin handlers", async () => {

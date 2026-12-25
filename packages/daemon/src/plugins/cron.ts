@@ -4,6 +4,7 @@ import { executeCronjob, tickCronJobs } from "../cron.ts";
 import { scanFreeModelsIfDue } from "../free-scan.ts";
 import { compactIdleRooms } from "../idle-compact.ts";
 import { guildEnvOf } from "../start.ts";
+import { cleanupToolOutputCache } from "../tools/executors.ts";
 
 export class CronService extends Service {
   static inject = ["store", "tools"];
@@ -19,6 +20,7 @@ export class CronService extends Service {
       void tickCronJobs(store, env);
       void compactIdleRooms(store, env).catch(() => {});
       void scanFreeModelsIfDue(store.dataDir, env).catch(() => {});
+      cleanupToolOutputCache(store.dataDir);
     };
     const interval = setInterval(tick, CRON_TICK_MS);
     interval.unref();

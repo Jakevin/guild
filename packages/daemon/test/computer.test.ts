@@ -104,21 +104,26 @@ test("abort drops a pending computer grant without persisting allow", async () =
   assert.equal(pendingComputerGrant("room-b", "bot-b"), false);
 });
 
-test("read_only sandbox refuses computer; workspace_write does not hide it on macOS", () => {
+test("read_only and workspace_write refuse computer; full_access allows it", () => {
   assert.equal(computerToolEnabled("linux"), false);
   assert.equal(computerToolEnabled("darwin"), true);
-  const refused = gateTool("computer", { action: "idle" }, { sandbox: "read_only" });
-  assert.ok(refused?.isError);
+  const roRefused = gateTool("computer", { action: "idle" }, { sandbox: "read_only" });
+  assert.ok(roRefused?.isError);
+  const wwRefused = gateTool("computer", { action: "idle" }, { sandbox: "workspace_write" });
+  assert.ok(wwRefused?.isError);
+  assert.match(wwRefused.text, /workspace_write refused computer/);
   assert.equal(
-    gateTool("computer", { action: "idle" }, { sandbox: "workspace_write" }),
+    gateTool("computer", { action: "idle" }, { sandbox: "full_access" }),
     null,
   );
   assert.match(TOOL_SYSTEM, /\bcomputer\b/);
+  const wwTools = guildTools([], { sandbox: "workspace_write" });
+  assert.ok(!wwTools.some((tool) => tool.name === "computer"));
+  const locked = guildTools([], { sandbox: "read_only" });
+  assert.ok(!locked.some((tool) => tool.name === "computer"));
   if (process.platform === "darwin") {
-    const tools = guildTools([], { sandbox: "workspace_write" });
-    assert.ok(tools.some((tool) => tool.name === "computer"));
-    const locked = guildTools([], { sandbox: "read_only" });
-    assert.ok(!locked.some((tool) => tool.name === "computer"));
+    const full = guildTools([], { sandbox: "full_access" });
+    assert.ok(full.some((tool) => tool.name === "computer"));
   }
 });
 
@@ -127,7 +132,7 @@ test("computer without a grant and no live seat refuses", async () => {
   const result = await executeTool(
     "computer",
     { action: "idle" },
-    { dataDir, sandbox: "workspace_write" },
+    { dataDir, sandbox: "full_access" },
   );
   assert.equal(result.isError, true);
   assert.match(result.text, /computer_refused|macOS only/);
@@ -205,7 +210,7 @@ test("browser owner match is exact, not substring arc", () => {
 
 test("computer catalog names ax, see, and pid-default writes", () => {
   if (process.platform !== "darwin") return;
-  const tool = guildTools([], { sandbox: "workspace_write" }).find(
+  const tool = guildTools([], { sandbox: "full_access" }).find(
     (item) => item.name === "computer",
   );
   assert.ok(tool);

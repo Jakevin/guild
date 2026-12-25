@@ -265,7 +265,8 @@ export function guildTools(
       (tool) =>
         tool.name !== "image_gen" &&
         tool.name !== "tts" &&
-        tool.name !== "browser",
+        tool.name !== "browser" &&
+        tool.name !== "computer",
     );
   }
   if (process.platform !== "darwin") {

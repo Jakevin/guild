@@ -306,5 +306,12 @@ export function gateTool(
       isError: true,
     };
   }
+
+  if (name === "computer") {
+    return {
+      text: "sandbox=workspace_write refused computer; use full_access",
+      isError: true,
+    };
+  }
   return null;
 }

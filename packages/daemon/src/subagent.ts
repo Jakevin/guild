@@ -4,6 +4,7 @@ import { listHostAgents, type HostAgent } from "./host-agents.ts";
 import type { LibraryItem } from "@guild/protocol";
 import { parseSandbox, type Sandbox } from "./workspace.ts";
 import { hostContext } from "./tools/format.ts";
+import { clipToolOutput } from "./tools/executors.ts";
 import { EMPTY_AFTER_TOOLS, TOOL_LOOP_EXHAUSTED } from "./tools/definitions.ts";
 import type {
   SpawnHandle,
@@ -12,7 +13,6 @@ import type {
   ToolOutcome,
 } from "./tools/types.ts";
 
-const OUTPUT_CAP = 16_000;
 const DEFAULT_WORKER: SubAgentRef = {
   name: "worker",
   slug: "worker",
@@ -387,8 +387,11 @@ export async function spawnSubagent(input: {
     return { text: "subagent had no model available", isError: true };
   }
   const body = result.text.trim() || "(empty)";
-  const clipped =
-    body.length > OUTPUT_CAP ? `${body.slice(0, OUTPUT_CAP)}\n… truncated …` : body;
+  const clipped = clipToolOutput(body, {
+    dataDir,
+    roomId: input.ctx.roomId,
+    redact: true,
+  });
   const exhausted =
     body === TOOL_LOOP_EXHAUSTED ||
     body === EMPTY_AFTER_TOOLS ||

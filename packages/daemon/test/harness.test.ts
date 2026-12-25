@@ -395,8 +395,24 @@ test("workspace_write refuses browser", async () => {
   assert.ok(!names.includes("browser"));
   assert.ok(!names.includes("image_gen"));
   assert.ok(!names.includes("tts"));
+  assert.ok(!names.includes("computer"));
   assert.ok(names.includes("read"));
   assert.ok(names.includes("run"));
+});
+
+test("workspace_write refuses computer; full_access allows it", async () => {
+  const workspace = tempDir();
+  const ctx = { sandbox: "workspace_write" as const, workspace };
+  const refused = gateTool("computer", { action: "idle" }, ctx);
+  assert.ok(refused);
+  assert.match(refused.text, /workspace_write refused computer/);
+  const ran = await executeTool("computer", { action: "idle" }, ctx);
+  assert.equal(ran.isError, true);
+  assert.match(ran.text, /full_access/);
+  assert.equal(
+    gateTool("computer", { action: "idle" }, { sandbox: "full_access", workspace }),
+    null,
+  );
 });
 
 test("workspace_write refuses read and list outside the workspace", async () => {

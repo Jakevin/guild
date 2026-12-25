@@ -1,8 +1,20 @@
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { listHostSkills } from "../host-skills.ts";
+import { redactSecrets } from "../memory.ts";
 import {
   defaultWorkspace,
   gateTool,
@@ -24,7 +36,12 @@ import type {
 } from "./types.ts";
 
 const HOME = homedir();
-const OUTPUT_CAP = 16_000;
+export const OUTPUT_CAP = 16_000;
+const RUN_CAPTURE_CAP = 512_000;
+const SPILL_HEAD_CHARS = 10_000;
+const SPILL_TAIL_CHARS = 4_000;
+const SPILL_DIR_PARTS = ["cache", "tool-output"] as const;
+export const SPILL_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** Pin the turn's handle Map before dispatch spreads a rest clone. */
 export function attachSpawnHandles(ctx: ToolContext): Map<string, SpawnHandle> {
@@ -89,10 +106,12 @@ export async function builtinExecute(
         {
           timeoutSec: optionalTimeoutSec(args.timeout),
           signal: ctx.signal,
+          dataDir: ctx.dataDir,
+          roomId: ctx.roomId,
         },
       );
     }
-    if (name === "read") return readFile(asString(args.path), pathBase);
+    if (name === "read") return readFile(asString(args.path), pathBase, ctx);
     if (name === "write") {
       if (ctx.allowWrite === false) {
         return { text: "this subagent is read-only; write is disabled", isError: true };
@@ -104,7 +123,7 @@ export async function builtinExecute(
       );
     }
     if (name === "list") return listDir(asString(args.path), pathBase);
-    if (name === "skill") return loadSkill(asString(args.name), ctx.skills ?? []);
+    if (name === "skill") return loadSkill(asString(args.name), ctx.skills ?? [], ctx);
     if (name === "spawn") {
       const { runSpawnJobs } = await import("../subagent.ts");
       return runSpawnJobs(args, ctx);
@@ -247,21 +266,127 @@ function resolveUserPath(input: string, base = HOME): string {
   return resolveToolPath(input, base);
 }
 
-function clip(text: string): string {
-  if (text.length <= OUTPUT_CAP) return text;
-  return `${text.slice(0, OUTPUT_CAP)}\n… truncated …`;
+function safeRoomSegment(roomId?: string): string {
+  const cleaned = String(roomId ?? "")
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 80);
+  return cleaned || "misc";
+}
+
+function spillOutputToDisk(
+  content: string,
+  dataDir: string,
+  roomId?: string,
+): string | null {
+  try {
+    const root = resolve(dataDir, ...SPILL_DIR_PARTS);
+    const dir = resolve(root, safeRoomSegment(roomId));
+    const relDir = relative(root, dir);
+    if (!relDir || relDir === ".." || relDir.startsWith(`..${sep}`) || isAbsolute(relDir)) {
+      return null;
+    }
+    const filePath = resolve(dir, `${Date.now()}-${randomUUID().slice(0, 8)}.log`);
+    const relFile = relative(root, filePath);
+    if (!relFile || relFile === ".." || relFile.startsWith(`..${sep}`) || isAbsolute(relFile)) {
+      return null;
+    }
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(filePath, content, { encoding: "utf8", mode: 0o600 });
+    try {
+      chmodSync(filePath, 0o600);
+    } catch {
+      /* ignore on platforms without POSIX modes */
+    }
+    return filePath;
+  } catch {
+    return null;
+  }
+}
+
+export function clipToolOutput(
+  text: string,
+  opts: { dataDir?: string; roomId?: string; redact?: boolean } = {},
+): string {
+  const raw = opts.redact ? redactSecrets(text) : text;
+  if (raw.length <= OUTPUT_CAP) return raw;
+  const content = opts.redact ? raw : redactSecrets(raw);
+  if (content.length <= OUTPUT_CAP) return content;
+  const head = content.slice(0, SPILL_HEAD_CHARS);
+  const tail = content.slice(-SPILL_TAIL_CHARS);
+  const omitted = content.length - head.length - tail.length;
+  const dataDir = opts.dataDir?.trim();
+  const saved = dataDir ? spillOutputToDisk(content, dataDir, opts.roomId) : null;
+  const notice = saved
+    ? `[truncated: full output saved to ${saved} (${content.length} chars; ${omitted} chars omitted; use read/run to inspect)]`
+    : `… [truncated: ${omitted} chars omitted] …`;
+  return `${head}\n\n${notice}\n\n${tail}`;
+}
+
+export function cleanupToolOutputCache(
+  dataDir: string,
+  maxAgeMs = SPILL_TTL_MS,
+  now = Date.now(),
+): number {
+  const base = dataDir?.trim();
+  if (!base) return 0;
+  const root = resolve(base, ...SPILL_DIR_PARTS);
+  if (!existsSync(root)) return 0;
+  let removed = 0;
+  const sweepDir = (dir: string, removeIfEmpty: boolean) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const fullPath = resolve(dir, entry.name);
+      if (entry.isDirectory() && dir === root) {
+        sweepDir(fullPath, true);
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.endsWith(".log")) continue;
+      try {
+        const age = now - statSync(fullPath).mtimeMs;
+        if (age > maxAgeMs) {
+          unlinkSync(fullPath);
+          removed += 1;
+        }
+      } catch {
+        /* ignore races */
+      }
+    }
+    if (removeIfEmpty) {
+      try {
+        if (readdirSync(dir).length === 0) rmdirSync(dir);
+      } catch {
+        /* ignore non-empty or race */
+      }
+    }
+  };
+  sweepDir(root, false);
+  return removed;
 }
 
 function formatRunOutput(input: {
   stdout?: string;
   stderr?: string;
   extra?: string[];
+  dataDir?: string;
+  roomId?: string;
 }): string {
   const stdout = String(input.stdout ?? "").trim();
   const stderr = String(input.stderr ?? "").trim();
   const chunks = [stdout || ""];
   if (stderr) chunks.push(`[stderr]\n${stderr}`);
-  const body = clip(chunks.join("\n").trim() || "(no output)");
+  const body = clipToolOutput(chunks.join("\n").trim() || "(no output)", {
+    dataDir: input.dataDir,
+    roomId: input.roomId,
+    redact: true,
+  });
   const extra = (input.extra ?? []).filter(Boolean);
   return extra.length ? `${body}\n${extra.join("\n")}` : body;
 }
@@ -294,7 +419,12 @@ async function runCommand(
   command: string,
   workdir = "",
   defaultCwd = HOME,
-  opts: { timeoutSec?: number; signal?: AbortSignal } = {},
+  opts: {
+    timeoutSec?: number;
+    signal?: AbortSignal;
+    dataDir?: string;
+    roomId?: string;
+  } = {},
 ): Promise<ToolOutcome> {
   const cmd = command.trim();
   if (!cmd) return { text: "empty command", isError: true };
@@ -325,7 +455,7 @@ async function runCommand(
     let timedOut = false;
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const cap = OUTPUT_CAP * 2;
+    const cap = opts.dataDir?.trim() ? RUN_CAPTURE_CAP : OUTPUT_CAP * 2;
     const take = (prev: string, chunk: Buffer | string) => {
       if (prev.length >= cap) return prev;
       const next = prev + String(chunk);
@@ -398,6 +528,8 @@ async function runCommand(
             stdout,
             stderr,
             extra: [`[timed out after ${timeoutMs}ms]`],
+            dataDir: opts.dataDir,
+            roomId: opts.roomId,
           }),
           isError: true,
         });
@@ -405,7 +537,13 @@ async function runCommand(
       }
       if (code === 0) {
         finish({
-          text: formatRunOutput({ stdout, stderr, extra: ["[exit code: 0]"] }),
+          text: formatRunOutput({
+            stdout,
+            stderr,
+            extra: ["[exit code: 0]"],
+            dataDir: opts.dataDir,
+            roomId: opts.roomId,
+          }),
           isError: false,
         });
         return;
@@ -416,26 +554,42 @@ async function runCommand(
             stdout,
             stderr,
             extra: [`[exit code: ${code}]`],
+            dataDir: opts.dataDir,
+            roomId: opts.roomId,
           }),
           isError: false,
         });
         return;
       }
       finish({
-        text: clip(stderr.trim() || "command failed"),
+        text: clipToolOutput(stderr.trim() || "command failed", {
+          dataDir: opts.dataDir,
+          roomId: opts.roomId,
+          redact: true,
+        }),
         isError: true,
       });
     });
   });
 }
 
-function readFile(path: string, base = HOME): ToolOutcome {
+function readFile(
+  path: string,
+  base = HOME,
+  ctx: Pick<ToolContext, "dataDir" | "roomId"> = {},
+): ToolOutcome {
   const target = resolveUserPath(path, base);
   const raw = readFileSync(target);
   if (raw.includes(0)) {
     return { text: "binary file", isError: true };
   }
-  return { text: clip(raw.toString("utf8")), isError: false };
+  return {
+    text: clipToolOutput(raw.toString("utf8"), {
+      dataDir: ctx.dataDir,
+      roomId: ctx.roomId,
+    }),
+    isError: false,
+  };
 }
 
 function writeFile(path: string, content: string, base = HOME): ToolOutcome {
@@ -474,7 +628,11 @@ function liveHostSkill(staffed: SkillRef, want: string) {
   }
 }
 
-function loadSkill(name: string, skills: SkillRef[]): ToolOutcome {
+function loadSkill(
+  name: string,
+  skills: SkillRef[],
+  ctx: Pick<ToolContext, "dataDir" | "roomId"> = {},
+): ToolOutcome {
   const want = skillKey(name);
   const hit = skills.find(
     (item) => skillKey(item.name) === want || skillKey(item.slug || "") === want,
@@ -486,5 +644,11 @@ function loadSkill(name: string, skills: SkillRef[]): ToolOutcome {
   const host = liveHostSkill(hit, want);
   const body = host?.body || hit.body;
   const dir = host?.path ? skillBundleDir(host.path) : undefined;
-  return { text: clip(renderSkillContent(hit.name, body, dir)), isError: false };
+  return {
+    text: clipToolOutput(renderSkillContent(hit.name, body, dir), {
+      dataDir: ctx.dataDir,
+      roomId: ctx.roomId,
+    }),
+    isError: false,
+  };
 }
