@@ -16,7 +16,9 @@ import {
   oauthCredentialFromUnknown,
   oauthOmitsTemperature,
   parseCopilotPickerIds,
+  LlmHttpError,
   isTransientLlmError,
+  parseRetryAfterMs,
   startStreamIdle,
   STREAM_IDLE_TIMEOUT_MS,
   StreamIdleError,
@@ -365,19 +367,76 @@ test("xai stays ready when access is expired but refresh exists", () => {
 test("transient LLM errors retry; idle and Stop do not", async () => {
   assert.equal(isTransientLlmError(new Error("fetch failed")), true);
   assert.equal(isTransientLlmError(new Error("HTTP 503")), true);
+  assert.equal(isTransientLlmError(new Error("HTTP 500")), true);
+  assert.equal(isTransientLlmError(new Error("HTTP 529")), true);
+  assert.equal(isTransientLlmError(new LlmHttpError(502)), true);
+  assert.equal(isTransientLlmError(new LlmHttpError(400)), false);
   assert.equal(isTransientLlmError(new Error("openai-codex returned an empty reply")), true);
+  // Tightened matching: unrelated numbers must not trigger retries.
+  assert.equal(isTransientLlmError(new Error("processed 512 tokens")), false);
+  assert.equal(isTransientLlmError(new Error("file 5000 bytes")), false);
+  assert.equal(isTransientLlmError(new Error("line 543 parse error")), false);
+  assert.equal(isTransientLlmError(new Error("content_filter HTTP 500")), false);
   assert.equal(isTransientLlmError(new StreamIdleError(300_000)), false);
   const stop = new Error("aborted");
   stop.name = "AbortError";
   assert.equal(isTransientLlmError(stop), false);
   let hits = 0;
-  const value = await withTransientRetries(async () => {
-    hits += 1;
-    if (hits < 3) throw new Error("ECONNRESET");
-    return "ok";
-  });
+  const delays: number[] = [];
+  const value = await withTransientRetries(
+    async () => {
+      hits += 1;
+      if (hits < 3) throw new Error("ECONNRESET");
+      return "ok";
+    },
+    {
+      baseDelayMs: 5,
+      jitter: false,
+      onRetry: (_attempt, _err, delayMs) => {
+        delays.push(delayMs);
+      },
+    },
+  );
   assert.equal(value, "ok");
   assert.equal(hits, 3);
+  assert.deepEqual(delays, [5, 10]);
+});
+
+test("parseRetryAfterMs and withTransientRetries honor Retry-After and skip content_filter", async () => {
+  assert.equal(parseRetryAfterMs("2"), 2_000);
+  assert.equal(parseRetryAfterMs("0.5"), 500);
+  assert.equal(parseRetryAfterMs("999"), 30_000);
+  assert.equal(parseRetryAfterMs("invalid"), undefined);
+  const future = new Date(1_000_000 + 3_000).toUTCString();
+  assert.equal(parseRetryAfterMs(future, 1_000_000), 3_000);
+
+  const delays: number[] = [];
+  let hits = 0;
+  const out = await withTransientRetries(
+    async () => {
+      hits += 1;
+      if (hits === 1) throw new LlmHttpError(429, 12);
+      return "recovered";
+    },
+    {
+      baseDelayMs: 1,
+      maxDelayMs: 50,
+      onRetry: (_attempt, _err, delayMs) => delays.push(delayMs),
+    },
+  );
+  assert.equal(out, "recovered");
+  assert.deepEqual(delays, [12]);
+
+  let cfHits = 0;
+  await assert.rejects(
+    () =>
+      withTransientRetries(async () => {
+        cfHits += 1;
+        throw new Error("content_filter: blocked");
+      }),
+    /content_filter/,
+  );
+  assert.equal(cfHits, 1);
 });
 
 test("stream idle is Codex 300s, not a turn wall clock", () => {

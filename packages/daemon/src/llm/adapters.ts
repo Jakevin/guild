@@ -7,8 +7,16 @@ import {
 } from "../commandcode.ts";
 import { completeCommandCodeGenerate } from "../commandcode-generate.ts";
 import { runAgentLoop } from "../harness.ts";
-import { STREAM_IDLE_TIMEOUT_MS, withTransientRetries } from "../oauth.ts";
+import {
+  LlmHttpError,
+  STREAM_IDLE_TIMEOUT_MS,
+  StreamIdleError,
+  parseRetryAfterMs,
+  startStreamIdle,
+  withTransientRetries,
+} from "../oauth.ts";
 import { isKeylessProvider, usesZenResponses } from "../opencode-free.ts";
+import { classifyHttpFailure, type LlmFailureKind } from "../route-group.ts";
 import { estimateSendTokens, fitSendWithUsage } from "../send-budget.ts";
 import {
   emitProgress,
@@ -19,7 +27,13 @@ import {
   type ToolContext,
   type ToolTrace,
 } from "../tools.ts";
-import { addUsage, blankUsage, fromAnthropicUsage, withDuration } from "../usage.ts";
+import {
+  addUsage,
+  blankUsage,
+  fromAnthropicUsage,
+  promptTokensOf,
+  withDuration,
+} from "../usage.ts";
 import { noteProviderUsage } from "../usage-anchor.ts";
 import {
   completeCodex,
@@ -60,6 +74,7 @@ async function completeAnthropicTools(
   system: string,
   messages: { role: "user" | "assistant"; content: string }[],
   ctx: ToolContext,
+  effort?: string,
 ): Promise<DispatchResult | null> {
   type Part =
     | { type: "text"; text: string }
@@ -75,16 +90,26 @@ async function completeAnthropicTools(
     description: tool.function.description,
     input_schema: tool.function.parameters,
   }));
+  const cachedTools = tools.map((tool, index) =>
+    index === tools.length - 1
+      ? { ...tool, cache_control: { type: "ephemeral" as const } }
+      : tool,
+  );
+  const systemBlocks = system
+    ? [{ type: "text" as const, text: system, cache_control: { type: "ephemeral" as const } }]
+    : undefined;
   const headers = anthropicHeaders(target);
   const traces: ToolTrace[] = [];
   const usage = blankUsage();
   const started = Date.now();
   let lastParts: Part[] = [];
+  let lastFailureKind: LlmFailureKind | undefined;
   const looped = await runAgentLoop({
     toolCtx: ctx,
     traces,
     nullIfNoTraces: true,
     ask: async ({ wrap, wrapPrompt, steer }) => {
+      lastFailureKind = undefined;
       if (wrapPrompt) msgs.push({ role: "user", content: wrapPrompt });
       if (steer) msgs.push({ role: "user", content: steer });
       const extra =
@@ -94,77 +119,106 @@ async function completeAnthropicTools(
       const fitted = fitSendWithUsage(msgs, extra, {
         wrap,
         roomId: ctx.roomId,
+        contextWindow: target.contextWindow,
       });
       if (fitted.length !== msgs.length || fitted[0] !== msgs[0]) {
         msgs.splice(0, msgs.length, ...fitted);
       }
-      const response = await withTransientRetries(
-        async () => {
-          throwIfAborted(ctx);
-          const res = await llmFetch(target)(
-            `${target.baseUrl.replace(/\/v1$/, "")}/v1/messages`,
-            {
-              method: "POST",
-              headers,
-              body: JSON.stringify({
-                model: target.model,
-                max_tokens: 16_384,
-                system,
-                messages: msgs,
-                ...(wrap ? {} : { tools }),
-              }),
-              signal: roundSignal(ctx),
-            },
-          );
-          if (res.ok) return res;
-          const err = new Error(`HTTP ${res.status}`);
-          if (res.status === 429 || res.status >= 500) throw err;
-          return res;
-        },
-        {
-          signal: ctx.signal,
-          onRetry: () => {
-            emitProgress(ctx, traces, "連線中斷，重試中…");
+      const idle = startStreamIdle(STREAM_IDLE_TIMEOUT_MS, roundSignal(ctx));
+      try {
+        const response = await withTransientRetries(
+          async () => {
+            throwIfAborted(ctx);
+            idle.bump();
+            const res = await llmFetch(target)(
+              `${target.baseUrl.replace(/\/v1$/, "")}/v1/messages`,
+              {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                  model: target.model,
+                  max_tokens: 16_384,
+                  ...(systemBlocks ? { system: systemBlocks } : {}),
+                  messages: msgs,
+                  ...(wrap ? {} : { tools: cachedTools }),
+                  ...(effort && effort !== "none" ? { output_config: { effort } } : {}),
+                }),
+                signal: idle.signal,
+              },
+            );
+            if (res.ok) return res;
+            if (res.status === 429 || res.status >= 500) {
+              throw new LlmHttpError(
+                res.status,
+                parseRetryAfterMs(res.headers.get("retry-after")),
+              );
+            }
+            return res;
           },
-        },
-      );
-      if (!response.ok) {
+          {
+            signal: ctx.signal,
+            onRetry: () => {
+              emitProgress(ctx, traces, "連線中斷，重試中…");
+            },
+          },
+        );
+        idle.bump();
+        if (!response.ok) {
+          const errBody = await response.text().catch(() => "");
+          lastFailureKind = classifyHttpFailure(response.status, errBody);
+          return {
+            calls: [],
+            text: `模型請求失敗：HTTP ${response.status}`,
+            thinking: "",
+          };
+        }
+        const data = (await response.json()) as {
+          stop_reason?: string;
+          content?: Part[];
+          usage?: {
+            input_tokens?: number;
+            output_tokens?: number;
+            cache_read_input_tokens?: number;
+            cache_creation_input_tokens?: number;
+          };
+        };
+        const parts = data.content ?? [];
+        lastParts = parts;
+        const roundUsage = fromAnthropicUsage(data.usage);
+        addUsage(usage, roundUsage);
+        noteProviderUsage(ctx.roomId, msgs, {
+          input: promptTokensOf(roundUsage),
+          output: roundUsage.output,
+        });
+        const truncated = data.stop_reason === "max_tokens";
+        const uses = parts.filter(
+          (part): part is Extract<Part, { type: "tool_use" }> =>
+            part.type === "tool_use",
+        );
+        const textPart = parts.find((part) => part.type === "text");
+        const body =
+          textPart && textPart.type === "text" ? textPart.text.trim() : "";
         return {
-          calls: [],
-          text: `模型請求失敗：HTTP ${response.status}`,
-          thinking: "",
+          calls: uses.map((call) => ({
+            id: call.id,
+            name: call.name,
+            args: truncated ? truncatedToolArgs() : (call.input ?? {}),
+          })),
+          text: body,
         };
+      } catch (err) {
+        if (idle.timedOut() && !ctx.signal?.aborted) {
+          lastFailureKind = "transient";
+          return {
+            calls: [],
+            text: new StreamIdleError(STREAM_IDLE_TIMEOUT_MS).message,
+            thinking: "",
+          };
+        }
+        throw err;
+      } finally {
+        idle.dispose();
       }
-      const data = (await response.json()) as {
-        stop_reason?: string;
-        content?: Part[];
-        usage?: {
-          input_tokens?: number;
-          output_tokens?: number;
-          cache_read_input_tokens?: number;
-          cache_creation_input_tokens?: number;
-        };
-      };
-      const parts = data.content ?? [];
-      lastParts = parts;
-      addUsage(usage, fromAnthropicUsage(data.usage));
-      noteProviderUsage(ctx.roomId, msgs, usage);
-      const truncated = data.stop_reason === "max_tokens";
-      const uses = parts.filter(
-        (part): part is Extract<Part, { type: "tool_use" }> =>
-          part.type === "tool_use",
-      );
-      const textPart = parts.find((part) => part.type === "text");
-      const body =
-        textPart && textPart.type === "text" ? textPart.text.trim() : "";
-      return {
-        calls: uses.map((call) => ({
-          id: call.id,
-          name: call.name,
-          args: truncated ? truncatedToolArgs() : (call.input ?? {}),
-        })),
-        text: body,
-      };
     },
     onRetry: (late) => {
       if (lastParts.length) msgs.push({ role: "assistant", content: lastParts });
@@ -190,6 +244,7 @@ async function completeAnthropicTools(
     thinking: looped.thinking,
     beats: looped.beats,
     usage: withDuration(usage, started),
+    ...(lastFailureKind ? { failureKind: lastFailureKind } : {}),
   };
 }
 
@@ -256,6 +311,7 @@ async function completeCommandCode(
       temperature,
       tools,
       ctx,
+      contextWindow: target.contextWindow,
       effort,
     });
   }
@@ -263,7 +319,7 @@ async function completeCommandCode(
   try {
     if (target.api === "anthropic-messages") {
       return tools
-        ? await completeAnthropicTools(viaProvider, system, messages, ctx)
+        ? await completeAnthropicTools(viaProvider, system, messages, ctx, effort)
         : wrapText(await completeAnthropic(viaProvider, system, messages));
     }
     return tools
@@ -280,6 +336,7 @@ async function completeCommandCode(
       temperature,
       tools,
       ctx,
+      contextWindow: target.contextWindow,
       effort,
     });
   }
@@ -316,7 +373,7 @@ export async function dispatchComplete(
   }
   if (target.api === "anthropic-messages") {
     return tools
-      ? completeAnthropicTools(target, system, messages, ctx)
+      ? completeAnthropicTools(target, system, messages, ctx, effort)
       : wrapText(await completeAnthropic(target, system, messages));
   }
   return tools

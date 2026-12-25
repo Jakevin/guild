@@ -14,6 +14,7 @@ import {
   commandCodeRequestHeaders,
   commandCodeStatus,
   isCommandCodeProvider,
+  loadCachedCommandCodeModels,
   resolveCommandCodeAuth,
 } from "../commandcode.ts";
 import {
@@ -136,6 +137,9 @@ export function resolveLlm(
         commandCodeStatus(dataDir, env).models[0]?.id ||
         "deepseek/deepseek-v4-flash";
       const api = apiForModelId(model);
+      const contextWindow = loadCachedCommandCodeModels(dataDir).find(
+        (item) => item.id === model,
+      )?.contextWindow;
       return {
         providerId: COMMANDCODE_PICKER_ID,
         model,
@@ -144,6 +148,7 @@ export function resolveLlm(
         api,
         transport: "commandcode",
         headers: commandCodeRequestHeaders(auth.token),
+        ...(contextWindow ? { contextWindow } : {}),
       };
     }
     const oauth = oauthTarget(dataDir, id, modelId);

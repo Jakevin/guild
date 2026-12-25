@@ -9,6 +9,9 @@ import { readPageBundle } from "./public-source.ts";
 import { llmComplete, mergeModelsFile, publicModels, readModelsFile } from "../src/llm.ts";
 import {
   GROUP_PROVIDER_ID,
+  classifyHttpFailure,
+  classifyLlmFailureError,
+  isRouteFailure,
   noteRouteRest,
   noteRouteSuccess,
   planRouteSteps,
@@ -207,5 +210,63 @@ describe("routing groups", { concurrency: 1 }, () => {
     assert.match(settings, /id="toast"/);
     assert.match(settings, /settings\.spareKeys/);
     assert.match(settings, /i18n\.js\?v=decide/);
+  });
+
+  test("isRouteFailure uses structured failureKind and skips content_filter failover", async () => {
+    assert.equal(isRouteFailure("english upstream error", [], "transient"), true);
+    assert.equal(isRouteFailure("bad key", [], "auth"), true);
+    assert.equal(isRouteFailure("slow down", [], "rate_limit"), true);
+    assert.equal(isRouteFailure("模型請求失敗：content_filter", [], "content_filter"), false);
+    assert.equal(isRouteFailure("english error", [{ name: "read" }], "transient"), false);
+    // Backwards-compat fallback when failureKind is omitted.
+    assert.equal(isRouteFailure("模型請求失敗：HTTP 503", []), true);
+    assert.equal(isRouteFailure("normal reply", []), false);
+
+    assert.equal(classifyHttpFailure(429), "rate_limit");
+    assert.equal(classifyHttpFailure(401), "auth");
+    assert.equal(classifyHttpFailure(503), "transient");
+    assert.equal(classifyHttpFailure(400, '{"error":{"code":"content_filter"}}'), "content_filter");
+    assert.equal(classifyLlmFailureError(new Error("blocked by safety policy")), "content_filter");
+
+    // End-to-end: content_filter HTTP 400 on tool turn must NOT fail over to spare key or rest slot.
+    const home = tempHome();
+    mergeModelsFile(home, {
+      default: { provider: "a", model: "a-model" },
+      providers: {
+        a: {
+          name: "A",
+          baseUrl: "http://example.test/v1",
+          api: "openai-completions",
+          apiKey: "sk-primary-secret",
+          keys: ["sk-spare-secret"],
+          models: [{ id: "a-model", name: "A" }],
+        },
+      },
+    });
+    const seen: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seen.push(headers.get("authorization") ?? "");
+      return new Response(JSON.stringify({ error: { code: "content_filter" } }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const done = await llmComplete({
+        dataDir: home,
+        env: {},
+        system: "sys",
+        messages: [{ role: "user", content: "hi" }],
+        tools: true,
+        toolCtx: { dataDir: home, env: {}, spawnDepth: 0, allowWrite: false, roomId: "room-cf" },
+      });
+      assert.deepEqual(seen, ["Bearer sk-primary-secret"]);
+      assert.equal(done?.failureKind, "content_filter");
+      assert.deepEqual(readRouteState(home).restUntil, {});
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });

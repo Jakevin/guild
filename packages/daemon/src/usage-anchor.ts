@@ -7,6 +7,22 @@
 
 export const COMPACT_THRESHOLD_TOKENS = 88_000;
 
+/** Derive a compaction threshold from the active model window, falling back to `COMPACT_THRESHOLD_TOKENS`. */
+export function compactThresholdFor(contextWindow?: number): number {
+  if (
+    typeof contextWindow !== "number" ||
+    !Number.isFinite(contextWindow) ||
+    contextWindow <= 0
+  ) {
+    return COMPACT_THRESHOLD_TOKENS;
+  }
+  const window = Math.floor(contextWindow);
+  const byRatio = Math.floor(window * 0.7);
+  const reserve = Math.min(32_000, Math.floor(window * 0.2));
+  const target = Math.min(byRatio, window - reserve);
+  return Math.max(1, Math.min(target, window));
+}
+
 export type UsageAnchor = {
   promptTokens: number;
   completionTokens: number;

@@ -1,6 +1,6 @@
 import {
-  COMPACT_THRESHOLD_TOKENS,
   anchoredContextTokens,
+  compactThresholdFor,
   markCompactDeferred,
   markCompacted,
   peekRoomUsage,
@@ -11,6 +11,20 @@ import {
 
 /** Grok 4.6 is 500k. Stay under, and count CJK/code denser than char/4. */
 export const SEND_TOKEN_BUDGET = 400_000;
+
+/** Derive a send budget from the active model window, falling back to `SEND_TOKEN_BUDGET`. */
+export function sendBudgetFor(contextWindow?: number): number {
+  if (
+    typeof contextWindow !== "number" ||
+    !Number.isFinite(contextWindow) ||
+    contextWindow <= 0
+  ) {
+    return SEND_TOKEN_BUDGET;
+  }
+  const window = Math.floor(contextWindow);
+  const reserve = Math.min(32_000, Math.max(512, Math.floor(window * 0.1)));
+  return Math.max(1, Math.min(window - reserve, Math.floor(window * 0.9), window));
+}
 const SEND_CHARS_PER_TOKEN = 1.5;
 const KEEP_FLOOR = 2;
 const SEND_SUMMARY_CAP = 4_000;
@@ -190,10 +204,12 @@ export function trimSendMessages<T>(
 export function fitSendWithUsage<T>(
   messages: T[],
   extraTokens = 0,
-  opts?: { wrap?: boolean; roomId?: string },
+  opts?: { wrap?: boolean; roomId?: string; contextWindow?: number },
 ): T[] {
   const wrap = Boolean(opts?.wrap);
   const roomId = opts?.roomId;
+  const threshold = compactThresholdFor(opts?.contextWindow);
+  const window = sendBudgetFor(opts?.contextWindow);
   const state = roomId ? peekRoomUsage(roomId) : undefined;
   const rough =
     extraTokens + messages.reduce((sum, row) => sum + tokenCost(row), 0);
@@ -213,23 +229,23 @@ export function fitSendWithUsage<T>(
     shouldDeferToRealUsage({
       source: pressure.source,
       tokens: pressure.tokens,
-      threshold: COMPACT_THRESHOLD_TOKENS,
-      window: SEND_TOKEN_BUDGET,
+      threshold,
+      window,
       alreadyWaited: Boolean(state?.waitedOnce),
     })
   ) {
     markCompactDeferred(roomId);
     return fitSendMessages(messages, extraTokens, {
-      budget: SEND_TOKEN_BUDGET,
+      budget: window,
       compact: false,
     });
   }
   const compact =
     !wrap &&
-    shouldCompress(pressure.tokens, COMPACT_THRESHOLD_TOKENS) &&
+    shouldCompress(pressure.tokens, threshold) &&
     !state?.awaitingAfterCompact;
   const fitted = fitSendMessages(messages, extraTokens, {
-    budget: compact ? COMPACT_THRESHOLD_TOKENS : SEND_TOKEN_BUDGET,
+    budget: compact ? threshold : window,
     compact,
   });
   if (compact && fitted.length < messages.length) markCompacted(roomId);

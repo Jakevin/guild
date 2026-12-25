@@ -1,7 +1,15 @@
 import { runAgentLoop } from "../harness.ts";
-import { STREAM_IDLE_TIMEOUT_MS, withTransientRetries } from "../oauth.ts";
+import {
+  LlmHttpError,
+  STREAM_IDLE_TIMEOUT_MS,
+  StreamIdleError,
+  parseRetryAfterMs,
+  startStreamIdle,
+  withTransientRetries,
+} from "../oauth.ts";
 import { llmRequestHeaders } from "../opencode-free.ts";
 import { reasoningPayload } from "../reasoning-catalog.ts";
+import { classifyHttpFailure, type LlmFailureKind } from "../route-group.ts";
 import { estimateSendTokens, fitSendWithUsage } from "../send-budget.ts";
 import {
   emitProgress,
@@ -123,12 +131,14 @@ export async function completeOpenAiTools(
   const usage = blankUsage();
   const started = Date.now();
   let lastAssistant: ChatMsg | null = null;
+  let lastFailureKind: LlmFailureKind | undefined;
   const looped = await runAgentLoop({
     toolCtx: ctx,
     traces,
     thinkingChunks,
     nullIfNoTraces: true,
     ask: async ({ wrap, wrapPrompt, steer }) => {
+      lastFailureKind = undefined;
       if (wrapPrompt) msgs.push({ role: "user", content: wrapPrompt });
       if (steer) msgs.push({ role: "user", content: steer });
       const extra =
@@ -138,106 +148,131 @@ export async function completeOpenAiTools(
       const fitted = fitSendWithUsage(msgs, extra, {
         wrap,
         roomId: ctx.roomId,
+        contextWindow: target.contextWindow,
       });
       if (fitted.length !== msgs.length || fitted[0] !== msgs[0]) {
         msgs.splice(0, msgs.length, ...fitted);
       }
-      const response = await withTransientRetries(
-        async () => {
-          throwIfAborted(ctx);
-          const stream = clineGateway(target);
-          const res = await llmFetch(target)(`${target.baseUrl}/chat/completions`, {
-            method: "POST",
-            headers: {
-              ...llmRequestHeaders(target),
-              ...(stream ? { accept: "text/event-stream" } : {}),
-            },
-            body: JSON.stringify({
-              model: target.model,
-              temperature,
-              messages: msgs,
-              // Omit both: Chat Completions rejects tool_choice when tools is empty.
-              ...(wrap
-                ? {}
-                : { tools: catalog, tool_choice: "auto" }),
-              ...reasoningPayload(target.providerId, target.baseUrl, effort),
-              ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
-            }),
-            signal: roundSignal(ctx),
-          });
-          if (res.ok) return res;
-          const err = new Error(`HTTP ${res.status}`);
-          if (res.status === 429 || res.status >= 500) throw err;
-          return res;
-        },
-        {
-          signal: ctx.signal,
-          onRetry: () => {
-            emitProgress(ctx, traces, "連線中斷，重試中…");
+      const idle = startStreamIdle(STREAM_IDLE_TIMEOUT_MS, roundSignal(ctx));
+      try {
+        const response = await withTransientRetries(
+          async () => {
+            throwIfAborted(ctx);
+            idle.bump();
+            const stream = clineGateway(target);
+            const res = await llmFetch(target)(`${target.baseUrl}/chat/completions`, {
+              method: "POST",
+              headers: {
+                ...llmRequestHeaders(target),
+                ...(stream ? { accept: "text/event-stream" } : {}),
+              },
+              body: JSON.stringify({
+                model: target.model,
+                temperature,
+                messages: msgs,
+                // Omit both: Chat Completions rejects tool_choice when tools is empty.
+                ...(wrap
+                  ? {}
+                  : { tools: catalog, tool_choice: "auto" }),
+                ...reasoningPayload(target.providerId, target.baseUrl, effort),
+                ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
+              }),
+              signal: idle.signal,
+            });
+            if (res.ok) return res;
+            if (res.status === 429 || res.status >= 500) {
+              throw new LlmHttpError(
+                res.status,
+                parseRetryAfterMs(res.headers.get("retry-after")),
+              );
+            }
+            return res;
           },
-        },
-      );
-      if (!response.ok) {
-        return {
-          calls: [],
-          text: `模型請求失敗：HTTP ${response.status}`,
-          thinking: "",
-        };
-      }
-      if (clineGateway(target)) {
-        const assembled = assembleOpenAiChatStream(await response.text());
-        const message: ChatMsg = {
-          role: "assistant",
-          content: assembled.content,
-          reasoning_content: assembled.reasoning,
-          tool_calls: assembled.toolCalls.map((call) => ({
+          {
+            signal: ctx.signal,
+            onRetry: () => {
+              emitProgress(ctx, traces, "連線中斷，重試中…");
+            },
+          },
+        );
+        idle.bump();
+        if (!response.ok) {
+          const errBody = await response.text().catch(() => "");
+          lastFailureKind = classifyHttpFailure(response.status, errBody);
+          return {
+            calls: [],
+            text: `模型請求失敗：HTTP ${response.status}`,
+            thinking: "",
+          };
+        }
+        if (clineGateway(target)) {
+          const assembled = assembleOpenAiChatStream(await response.text());
+          const message: ChatMsg = {
+            role: "assistant",
+            content: assembled.content,
+            reasoning_content: assembled.reasoning,
+            tool_calls: assembled.toolCalls.map((call) => ({
+              id: call.id,
+              type: "function",
+              function: { name: call.name, arguments: call.arguments },
+            })),
+          };
+          lastAssistant = message;
+          const calls = assembled.toolCalls.map((call) => ({
             id: call.id,
-            type: "function",
-            function: { name: call.name, arguments: call.arguments },
-          })),
+            name: call.name,
+            args: parseToolArgs(call.arguments || "{}", false),
+          }));
+          const text = assembled.content.trim();
+          const thinking = assembled.reasoning.trim();
+          return {
+            calls,
+            text: text || (calls.length ? "" : thinking),
+            thinking,
+          };
+        }
+        const data = (await response.json()) as {
+          choices?: { message?: ChatMsg; finish_reason?: string }[];
+          usage?: {
+            prompt_tokens?: number;
+            completion_tokens?: number;
+            total_tokens?: number;
+            prompt_tokens_details?: { cached_tokens?: number };
+            input_tokens_details?: { cached_tokens?: number };
+          };
         };
+        const message = data.choices?.[0]?.message;
+        if (!message) return null;
+        const roundUsage = fromOpenAiUsage(data.usage);
+        addUsage(usage, roundUsage);
+        noteProviderUsage(ctx.roomId, msgs, roundUsage);
         lastAssistant = message;
-        const calls = assembled.toolCalls.map((call) => ({
+        const truncated = data.choices?.[0]?.finish_reason === "length";
+        const rawCalls = message.tool_calls ?? [];
+        const failAll = truncated && rawCalls.length > 0;
+        const calls = rawCalls.map((call) => ({
           id: call.id,
-          name: call.name,
-          args: parseToolArgs(call.arguments || "{}", false),
+          name: call.function.name,
+          args: parseToolArgs(call.function.arguments || "{}", failAll),
         }));
-        const text = assembled.content.trim();
-        const thinking = assembled.reasoning.trim();
         return {
           calls,
-          text: text || (calls.length ? "" : thinking),
-          thinking,
+          text: message.content?.trim() ?? "",
+          thinking: (message.reasoning_content || message.reasoning || "").trim(),
         };
+      } catch (err) {
+        if (idle.timedOut() && !ctx.signal?.aborted) {
+          lastFailureKind = "transient";
+          return {
+            calls: [],
+            text: new StreamIdleError(STREAM_IDLE_TIMEOUT_MS).message,
+            thinking: "",
+          };
+        }
+        throw err;
+      } finally {
+        idle.dispose();
       }
-      const data = (await response.json()) as {
-        choices?: { message?: ChatMsg; finish_reason?: string }[];
-        usage?: {
-          prompt_tokens?: number;
-          completion_tokens?: number;
-          total_tokens?: number;
-          prompt_tokens_details?: { cached_tokens?: number };
-          input_tokens_details?: { cached_tokens?: number };
-        };
-      };
-      const message = data.choices?.[0]?.message;
-      if (!message) return null;
-      addUsage(usage, fromOpenAiUsage(data.usage));
-      noteProviderUsage(ctx.roomId, msgs, usage);
-      lastAssistant = message;
-      const truncated = data.choices?.[0]?.finish_reason === "length";
-      const rawCalls = message.tool_calls ?? [];
-      const failAll = truncated && rawCalls.length > 0;
-      const calls = rawCalls.map((call) => ({
-        id: call.id,
-        name: call.function.name,
-        args: parseToolArgs(call.function.arguments || "{}", failAll),
-      }));
-      return {
-        calls,
-        text: message.content?.trim() ?? "",
-        thinking: (message.reasoning_content || message.reasoning || "").trim(),
-      };
     },
     onRetry: (late) => {
       if (lastAssistant) msgs.push(lastAssistant);
@@ -261,6 +296,7 @@ export async function completeOpenAiTools(
     thinking: looped.thinking,
     beats: looped.beats,
     usage: withDuration(usage, started),
+    ...(lastFailureKind ? { failureKind: lastFailureKind } : {}),
   };
 }
 
@@ -368,12 +404,14 @@ export async function completeZenResponsesTools(
   const started = Date.now();
   let lastCalls: Extract<ZenInput, { type: "function_call" }>[] = [];
   let lastText = "";
+  let lastFailureKind: LlmFailureKind | undefined;
   const looped = await runAgentLoop({
     toolCtx: ctx,
     traces,
     thinkingChunks,
     nullIfNoTraces: true,
     ask: async ({ wrap, wrapPrompt, steer }) => {
+      lastFailureKind = undefined;
       if (wrapPrompt) input.push({ role: "user", content: wrapPrompt });
       if (steer) input.push({ role: "user", content: steer });
       const extra =
@@ -383,95 +421,117 @@ export async function completeZenResponsesTools(
       const fitted = fitSendWithUsage(input, extra, {
         wrap,
         roomId: ctx.roomId,
+        contextWindow: target.contextWindow,
       });
       if (fitted.length !== input.length || fitted[0] !== input[0]) {
         input.splice(0, input.length, ...fitted);
       }
-      const response = await withTransientRetries(
-        async () => {
-          throwIfAborted(ctx);
-          const res = await postZenResponses(
-            target,
-            {
-              model: target.model,
-              instructions: system,
-              input,
-              ...(wrap ? {} : { tools, tool_choice: "auto" }),
-              ...reasoningPayload(target.providerId, target.baseUrl, effort),
-            },
-            roundSignal(ctx),
-          );
-          if (res.ok) return res;
-          const err = new Error(`HTTP ${res.status}`);
-          if (res.status === 429 || res.status >= 500) throw err;
-          return res;
-        },
-        {
-          signal: ctx.signal,
-          onRetry: () => {
-            emitProgress(ctx, traces, "連線中斷，重試中…");
+      const idle = startStreamIdle(STREAM_IDLE_TIMEOUT_MS, roundSignal(ctx));
+      try {
+        const response = await withTransientRetries(
+          async () => {
+            throwIfAborted(ctx);
+            idle.bump();
+            const res = await postZenResponses(
+              target,
+              {
+                model: target.model,
+                instructions: system,
+                input,
+                ...(wrap ? {} : { tools, tool_choice: "auto" }),
+                ...reasoningPayload(target.providerId, target.baseUrl, effort),
+              },
+              idle.signal,
+            );
+            if (res.ok) return res;
+            if (res.status === 429 || res.status >= 500) {
+              throw new LlmHttpError(
+                res.status,
+                parseRetryAfterMs(res.headers.get("retry-after")),
+              );
+            }
+            return res;
           },
-        },
-      );
-      if (!response.ok) {
-        return {
-          calls: [],
-          text: `模型請求失敗：HTTP ${response.status}`,
-          thinking: "",
+          {
+            signal: ctx.signal,
+            onRetry: () => {
+              emitProgress(ctx, traces, "連線中斷，重試中…");
+            },
+          },
+        );
+        idle.bump();
+        if (!response.ok) {
+          const errBody = await response.text().catch(() => "");
+          lastFailureKind = classifyHttpFailure(response.status, errBody);
+          return {
+            calls: [],
+            text: `模型請求失敗：HTTP ${response.status}`,
+            thinking: "",
+          };
+        }
+        const data = (await response.json()) as {
+          output?: Record<string, unknown>[];
+          status?: string;
+          incomplete_details?: { reason?: string };
+          usage?: {
+            input_tokens?: number;
+            output_tokens?: number;
+            total_tokens?: number;
+            input_tokens_details?: { cached_tokens?: number };
+          };
         };
-      }
-      const data = (await response.json()) as {
-        output?: Record<string, unknown>[];
-        status?: string;
-        incomplete_details?: { reason?: string };
-        usage?: {
-          input_tokens?: number;
-          output_tokens?: number;
-          total_tokens?: number;
-          input_tokens_details?: { cached_tokens?: number };
-        };
-      };
-      addUsage(
-        usage,
-        fromOpenAiUsage({
+        const roundUsage = fromOpenAiUsage({
           prompt_tokens: data.usage?.input_tokens,
           completion_tokens: data.usage?.output_tokens,
           total_tokens: data.usage?.total_tokens,
           prompt_tokens_details: {
             cached_tokens: data.usage?.input_tokens_details?.cached_tokens,
           },
-        }),
-      );
-      noteProviderUsage(ctx.roomId, input, usage);
-      lastCalls = [];
-      const truncated =
-        data.status === "incomplete" ||
-        data.incomplete_details?.reason === "max_output_tokens";
-      const calls: { id: string; name: string; args: Record<string, unknown> }[] =
-        [];
-      for (const item of data.output ?? []) {
-        if (item?.type !== "function_call") continue;
-        const callId = String(item.call_id || item.id || "");
-        const name = String(item.name || "");
-        if (!callId || !name) continue;
-        lastCalls.push({
-          type: "function_call",
-          call_id: callId,
-          name,
-          arguments: String(item.arguments || "{}"),
         });
-        calls.push({
-          id: callId,
-          name,
-          args: parseToolArgs(String(item.arguments || "{}"), truncated),
-        });
+        addUsage(usage, roundUsage);
+        noteProviderUsage(ctx.roomId, input, roundUsage);
+        lastCalls = [];
+        const truncated =
+          data.status === "incomplete" ||
+          data.incomplete_details?.reason === "max_output_tokens";
+        const calls: { id: string; name: string; args: Record<string, unknown> }[] =
+          [];
+        for (const item of data.output ?? []) {
+          if (item?.type !== "function_call") continue;
+          const callId = String(item.call_id || item.id || "");
+          const name = String(item.name || "");
+          if (!callId || !name) continue;
+          lastCalls.push({
+            type: "function_call",
+            call_id: callId,
+            name,
+            arguments: String(item.arguments || "{}"),
+          });
+          calls.push({
+            id: callId,
+            name,
+            args: parseToolArgs(String(item.arguments || "{}"), truncated),
+          });
+        }
+        lastText = extractResponsesText(data as Record<string, unknown>) ?? "";
+        return {
+          calls,
+          text: lastText,
+          thinking: "",
+        };
+      } catch (err) {
+        if (idle.timedOut() && !ctx.signal?.aborted) {
+          lastFailureKind = "transient";
+          return {
+            calls: [],
+            text: new StreamIdleError(STREAM_IDLE_TIMEOUT_MS).message,
+            thinking: "",
+          };
+        }
+        throw err;
+      } finally {
+        idle.dispose();
       }
-      lastText = extractResponsesText(data as Record<string, unknown>) ?? "";
-      return {
-        calls,
-        text: lastText,
-        thinking: "",
-      };
     },
     onRetry: (late) => {
       if (lastCalls.length) {
@@ -508,6 +568,7 @@ export async function completeZenResponsesTools(
     thinking: looped.thinking,
     beats: looped.beats,
     usage: withDuration(usage, started),
+    ...(lastFailureKind ? { failureKind: lastFailureKind } : {}),
   };
 }
 

@@ -9,11 +9,13 @@ import {
 import { clampEffort, resolveReasoning } from "../reasoning-catalog.ts";
 import {
   GROUP_PROVIDER_ID,
+  classifyLlmFailureError,
   isRouteFailure,
   noteRouteRest,
   noteRouteSuccess,
   planRouteSteps,
   readRouteState,
+  type LlmFailureKind,
 } from "../route-group.ts";
 import type { SkillRef, ToolContext, ToolTrace } from "../tools.ts";
 import { dispatchComplete } from "./adapters.ts";
@@ -47,6 +49,7 @@ async function completeResolved(
   thinking: string;
   beats?: LoopBeat[];
   usage?: ChatUsage;
+  failureKind?: LlmFailureKind;
 } | null> {
   const env = input.env ?? process.env;
   const target = resolveLlm(input.dataDir, env, input.role, input.prefer);
@@ -99,6 +102,7 @@ async function completeResolved(
         traces: toolCtx.traces ?? [],
         thinking: "",
         usage: { provider: target.providerId, model: target.model },
+        failureKind: classifyLlmFailureError(error),
       };
     }
   }
@@ -128,11 +132,13 @@ async function completeResolved(
         provider: target.providerId,
         model: target.model,
       },
+      ...(done.failureKind ? { failureKind: done.failureKind } : {}),
     };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") throw error;
     const traces = toolCtx.traces ?? [];
     const message = error instanceof Error ? error.message : String(error);
+    const failureKind = classifyLlmFailureError(error);
     const label =
       target.transport === "commandcode"
         ? "Command Code"
@@ -147,6 +153,7 @@ async function completeResolved(
         traces,
         thinking: "",
         usage: { provider: target.providerId, model: target.model },
+        failureKind,
       };
     }
     return {
@@ -156,6 +163,7 @@ async function completeResolved(
       traces,
       thinking: "",
       usage: { provider: target.providerId, model: target.model },
+      failureKind,
     };
   }
 }
@@ -201,13 +209,13 @@ export async function llmComplete(input: {
       try {
         const done = await completeResolved({ ...input, prefer: step.ref }, step.apiKey);
         if (!done) continue;
-        const failed = isRouteFailure(done.text, done.traces);
+        const failed = isRouteFailure(done.text, done.traces, done.failureKind);
         if (failed && index < steps.length - 1) {
           noteRouteRest(input.dataDir, step.slot);
           last = done;
           continue;
         }
-        if (!failed) {
+        if (!failed && done.failureKind !== "content_filter") {
           noteRouteSuccess(
             input.dataDir,
             step,
@@ -218,7 +226,7 @@ export async function llmComplete(input: {
         return done;
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") throw error;
-        noteRouteRest(input.dataDir, step.slot);
+        const failureKind = classifyLlmFailureError(error);
         const message = error instanceof Error ? error.message : String(error);
         last = {
           text: `模型請求失敗：${message}`,
@@ -227,7 +235,10 @@ export async function llmComplete(input: {
           traces: input.toolCtx?.traces ?? [],
           thinking: "",
           usage: { provider: step.ref.provider, model: step.ref.model },
+          failureKind,
         };
+        if (failureKind === "content_filter") return last;
+        noteRouteRest(input.dataDir, step.slot);
       }
     }
     if (last || selected?.provider === GROUP_PROVIDER_ID) return last;

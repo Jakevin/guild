@@ -45,6 +45,8 @@ export {
   formatOAuthError,
   oauthOmitsTemperature,
   STREAM_IDLE_TIMEOUT_MS,
+  LlmHttpError,
+  parseRetryAfterMs,
   isTransientLlmError,
   withTransientRetries,
   StreamIdleError,

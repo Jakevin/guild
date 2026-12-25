@@ -63,8 +63,45 @@ export function isRouteMode(value: string): value is RouteMode {
   return MODES.has(value as RouteMode);
 }
 
-export function isRouteFailure(text: string, traces: readonly unknown[]): boolean {
-  return traces.length === 0 && /模型請求失敗/.test(text);
+export type LlmFailureKind = "transient" | "auth" | "rate_limit" | "content_filter";
+
+const CONTENT_FILTER_RE =
+  /content[_ -]?filter|safety[_ -]?block|moderation|policy[_ -]?violation|blocked by safety/i;
+
+export function classifyHttpFailure(
+  status: number,
+  bodyText = "",
+): LlmFailureKind {
+  if (CONTENT_FILTER_RE.test(bodyText)) return "content_filter";
+  if (status === 429) return "rate_limit";
+  if (status === 401 || status === 403) return "auth";
+  return "transient";
+}
+
+export function classifyLlmFailureError(error: unknown): LlmFailureKind {
+  const status =
+    error && typeof error === "object" && typeof (error as { status?: unknown }).status === "number"
+      ? (error as { status: number }).status
+      : undefined;
+  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  if (CONTENT_FILTER_RE.test(text)) return "content_filter";
+  if (status != null) return classifyHttpFailure(status, text);
+  if (/\b429\b|rate.?limit/i.test(text)) return "rate_limit";
+  if (/\b(?:401|403)\b|unauthorized|invalid.?token|not logged in|登入已失效/i.test(text)) {
+    return "auth";
+  }
+  return "transient";
+}
+
+export function isRouteFailure(
+  text: string,
+  traces: readonly unknown[],
+  failureKind?: LlmFailureKind,
+): boolean {
+  if (traces.length > 0) return false;
+  if (failureKind === "content_filter") return false;
+  if (failureKind) return true;
+  return /模型請求失敗/.test(text);
 }
 
 function slotOf(ref: ModelRef, index: number): string {

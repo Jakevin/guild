@@ -28,7 +28,6 @@ import {
   type ToolTrace,
 } from "./tools.ts";
 import { estimateSendTokens, fitSendWithUsage } from "./send-budget.ts";
-import { noteProviderUsage } from "./usage-anchor.ts";
 import { addUsage, blankUsage, withDuration } from "./usage.ts";
 
 export type CommandCodeGenerateResult = {
@@ -164,6 +163,7 @@ export async function completeCommandCodeGenerate(input: {
   temperature: number;
   tools: boolean;
   ctx: ToolContext;
+  contextWindow?: number;
   effort?: string;
   cwd?: string;
   apiBase?: string;
@@ -193,6 +193,7 @@ export async function completeCommandCodeGenerate(input: {
       const fitted = fitSendWithUsage(ccMessages, extra, {
         wrap,
         roomId: input.ctx.roomId,
+        contextWindow: input.contextWindow,
       });
       if (fitted.length !== ccMessages.length || fitted[0] !== ccMessages[0]) {
         ccMessages.length = 0;
@@ -234,13 +235,7 @@ export async function completeCommandCodeGenerate(input: {
         }
         const round = await readGenerateStream(response, idle);
         if (round.thinking) thinkingChunks.push(round.thinking);
-        addUsage(usage, {
-          input: 0,
-          output: 0,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 0,
-        });
+        addUsage(usage, { rounds: 1 });
         lastAsk = { calls: round.calls, text: round.text };
         return {
           calls: round.calls.map((call) => ({

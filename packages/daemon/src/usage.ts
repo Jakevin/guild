@@ -96,6 +96,22 @@ export function fromAnthropicUsage(usage?: {
   };
 }
 
+/**
+ * Total prompt tokens for providers whose `input` excludes cache tokens
+ * (Anthropic, Pi). Do not use on raw OpenAI `fromOpenAiUsage` output where
+ * `prompt_tokens` already includes `cached_tokens`.
+ */
+export function promptTokensOf(
+  usage?: { input?: number; cacheRead?: number; cacheWrite?: number } | null,
+): number {
+  if (!usage) return 0;
+  return (
+    (num(usage.input) ?? 0) +
+    (num(usage.cacheRead) ?? 0) +
+    (num(usage.cacheWrite) ?? 0)
+  );
+}
+
 export function withDuration(usage: ChatUsage, started: number): ChatUsage {
   usage.durationMs = Math.max(0, Date.now() - started);
   return usage;

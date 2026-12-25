@@ -6,6 +6,7 @@ import {
   fromAnthropicUsage,
   fromOpenAiUsage,
   fromPiUsage,
+  promptTokensOf,
 } from "../src/usage.ts";
 
 test("addUsage sums pi-ai rounds", () => {
@@ -53,4 +54,7 @@ test("fromOpenAiUsage and fromAnthropicUsage map provider fields", () => {
   assert.equal(ant.cacheRead, 40);
   assert.equal(ant.cacheWrite, 10);
   assert.equal(ant.totalTokens, 57);
+  assert.equal(promptTokensOf(ant), 100);
+  assert.equal(promptTokensOf(null), 0);
+  assert.equal(promptTokensOf({ input: 20 }), 20);
 });

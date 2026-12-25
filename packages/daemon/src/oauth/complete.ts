@@ -19,8 +19,15 @@ import {
   type ToolContext,
   type ToolTrace,
 } from "../tools.ts";
-import { addUsage, blankUsage, fromPiUsage, withDuration } from "../usage.ts";
+import {
+  addUsage,
+  blankUsage,
+  fromPiUsage,
+  promptTokensOf,
+  withDuration,
+} from "../usage.ts";
 import { noteProviderUsage } from "../usage-anchor.ts";
+import { classifyLlmFailureError } from "../route-group.ts";
 import {
   openCopilotAutoSession,
   piModels,
@@ -105,13 +112,87 @@ function thinkingText(message: AssistantMessage | undefined): string {
  * OpenAI-completions maps that to the SDK request timeout and kills thinking.
  */
 export const STREAM_IDLE_TIMEOUT_MS = 300_000;
+const MAX_RETRY_AFTER_MS = 30_000;
+const DEFAULT_RETRY_BASE_MS = 250;
+const DEFAULT_RETRY_MAX_MS = 10_000;
+
+export class LlmHttpError extends Error {
+  readonly status: number;
+  readonly retryAfterMs?: number;
+  constructor(status: number, retryAfterMs?: number, message?: string) {
+    super(message ?? `HTTP ${status}`);
+    this.name = "LlmHttpError";
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+export function parseRetryAfterMs(
+  header: string | null | undefined,
+  now = Date.now(),
+): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.round(seconds * 1000));
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    const delta = dateMs - now;
+    if (delta >= 0) return Math.min(MAX_RETRY_AFTER_MS, Math.round(delta));
+  }
+  return undefined;
+}
+
+const TRANSIENT_ERROR_RE =
+  /\b(?:econnreset|econnrefused|etimedout|enotfound|eai_again)\b|fetch failed|\bsocket\b|\bnetwork\b|empty reply|\bHTTP\s+(?:429|5\d\d)\b|\b(?:429|500|502|503|504|529)\b/i;
 
 export function isTransientLlmError(err: unknown): boolean {
   if (err instanceof StreamIdleError) return false;
+  if (err instanceof Error && err.name === "AbortError") return false;
+  if (classifyLlmFailureError(err) === "content_filter") return false;
+  if (err instanceof LlmHttpError) {
+    return err.status === 429 || (err.status >= 500 && err.status <= 599);
+  }
+  const status =
+    err && typeof err === "object" && typeof (err as { status?: unknown }).status === "number"
+      ? (err as { status: number }).status
+      : undefined;
+  if (status != null) {
+    return status === 429 || (status >= 500 && status <= 599);
+  }
   const text = err instanceof Error ? `${err.name} ${err.message}` : String(err);
-  return /econnreset|econnrefused|etimedout|enotfound|eai_again|fetch failed|socket|network|empty reply|429|502|503|504|5\d\d/i.test(
-    text,
-  );
+  return TRANSIENT_ERROR_RE.test(text);
+}
+
+function retryAfterFromError(err: unknown): number | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  const raw = (err as { retryAfterMs?: unknown }).retryAfterMs;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.round(raw));
+  }
+  return undefined;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(userAborted(signal));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(userAborted(signal));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export async function withTransientRetries<T>(
@@ -119,10 +200,16 @@ export async function withTransientRetries<T>(
   opts: {
     signal?: AbortSignal;
     attempts?: number;
-    onRetry?: (attempt: number, err: unknown) => void;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+    jitter?: boolean;
+    onRetry?: (attempt: number, err: unknown, delayMs: number) => void;
   } = {},
 ): Promise<T> {
   const attempts = opts.attempts ?? 3;
+  const baseDelayMs = opts.baseDelayMs ?? DEFAULT_RETRY_BASE_MS;
+  const maxDelayMs = opts.maxDelayMs ?? DEFAULT_RETRY_MAX_MS;
+  const jitter = opts.jitter ?? true;
   let last: unknown;
   for (let i = 0; i < attempts; i++) {
     if (opts.signal?.aborted) {
@@ -135,8 +222,16 @@ export async function withTransientRetries<T>(
       if (err instanceof Error && err.name === "AbortError") throw err;
       if (opts.signal?.aborted) throw err;
       if (!isTransientLlmError(err) || i === attempts - 1) throw err;
-      opts.onRetry?.(i + 1, err);
-      await new Promise((resolve) => setTimeout(resolve, 400 * (i + 1)));
+      const retryAfter = retryAfterFromError(err);
+      const backoff = Math.min(maxDelayMs, baseDelayMs * 2 ** i);
+      const delayMs =
+        retryAfter != null
+          ? Math.min(opts.maxDelayMs ?? MAX_RETRY_AFTER_MS, retryAfter)
+          : jitter
+            ? Math.round(backoff * (0.5 + Math.random() * 0.5))
+            : backoff;
+      opts.onRetry?.(i + 1, err, delayMs);
+      await sleepAbortable(delayMs, opts.signal);
     }
   }
   throw last instanceof Error ? last : new Error(String(last));
@@ -434,6 +529,7 @@ export async function completeOAuth(input: {
       const fitted = fitSendWithUsage(transcript, extra, {
         wrap,
         roomId: toolCtx.roomId,
+        contextWindow: model.contextWindow,
       });
       if (fitted.length !== transcript.length || fitted[0] !== transcript[0]) {
         transcript.splice(0, transcript.length, ...fitted);
@@ -514,8 +610,12 @@ export async function completeOAuth(input: {
             `${sub.id} request failed`,
         );
       }
-      addUsage(usage, fromPiUsage(result.usage));
-      noteProviderUsage(toolCtx.roomId, transcript, usage);
+      const roundUsage = fromPiUsage(result.usage);
+      addUsage(usage, roundUsage);
+      noteProviderUsage(toolCtx.roomId, transcript, {
+        input: promptTokensOf(roundUsage),
+        output: roundUsage.output,
+      });
       lastResult = result;
       const think = thinkingText(result);
       const calls =

@@ -1,5 +1,6 @@
 import type { AuxRole, ChatUsage, LlmApi, ProviderEntry } from "@guild/protocol";
 import type { LoopBeat } from "../harness.ts";
+import type { LlmFailureKind } from "../route-group.ts";
 import type { ToolTrace } from "../tools.ts";
 
 export const AUX_ROLES: { id: AuxRole; name: string; hint: string }[] = [
@@ -31,6 +32,7 @@ export type LlmTarget = {
   headers?: Record<string, string>;
   accountId?: string;
   transport?: "http" | "oauth" | "commandcode" | "antigravity";
+  contextWindow?: number;
   fetch?: typeof fetch;
 };
 
@@ -40,6 +42,7 @@ export type DispatchResult = {
   thinking: string;
   beats?: LoopBeat[];
   usage?: ChatUsage;
+  failureKind?: LlmFailureKind;
 };
 
 export type OpenAiStreamMessage = {

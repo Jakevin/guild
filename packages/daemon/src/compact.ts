@@ -3,6 +3,7 @@ import { llmComplete } from "./llm.ts";
 import type { ToolProgress } from "./tools.ts";
 import {
   COMPACT_THRESHOLD_TOKENS,
+  compactThresholdFor,
   markCompactDeferred,
   markCompacted,
   peekRoomUsage,
@@ -26,7 +27,7 @@ const MAX_TOOL_PARTS = 8;
 const THINK_CAP = 400;
 const SUMMARY_CAP = 4_000;
 
-import { SEND_TOKEN_BUDGET, compactPrefix } from "./send-budget.ts";
+import { SEND_TOKEN_BUDGET, compactPrefix, sendBudgetFor } from "./send-budget.ts";
 
 export {
   SEND_TOKEN_BUDGET,
@@ -34,6 +35,7 @@ export {
   estimateSendTokens,
   fitSendMessages,
   fitSendWithUsage,
+  sendBudgetFor,
   trimSendMessages,
 } from "./send-budget.ts";
 
@@ -207,13 +209,15 @@ export function planCompact(input: {
   history: HistoryItem[];
   userMessage: string;
   tokenLimit?: number;
+  contextWindow?: number;
   selfAuthor?: string;
   roomId?: string;
   checkpoint?: CompactCheckpoint | null;
   /** Idle compact must not wait for a live-turn usage reading. */
   skipDefer?: boolean;
 }): { mode: "full" | "compact"; old: HistoryItem[]; recent: HistoryItem[] } {
-  const limit = input.tokenLimit ?? DEFAULT_AUTO_COMPACT_TOKENS;
+  const limit = input.tokenLimit ?? compactThresholdFor(input.contextWindow);
+  const window = sendBudgetFor(input.contextWindow);
   const mapped = input.history.map((item) => toModelMessage(item, input.selfAuthor));
   const user = { role: "user" as const, content: input.userMessage };
   const rough =
@@ -267,7 +271,7 @@ export function planCompact(input: {
       source: pressure.source,
       tokens: pressure.tokens,
       threshold: limit,
-      window: SEND_TOKEN_BUDGET,
+      window,
       alreadyWaited: Boolean(state?.waitedOnce),
     })
   ) {
@@ -347,6 +351,7 @@ export async function packHistory(input: {
   prefer?: ModelRef | null;
   checkpoint?: CompactCheckpoint | null;
   tokenLimit?: number;
+  contextWindow?: number;
   /** Local summary skips the compression LLM. Omit onCompact to skip persisting a checkpoint. */
   summarize?: "llm" | "local";
   selfAuthor?: string;
@@ -364,6 +369,7 @@ export async function packHistory(input: {
     history,
     userMessage: input.userMessage,
     tokenLimit: input.tokenLimit,
+    contextWindow: input.contextWindow,
     selfAuthor: input.selfAuthor,
     roomId: input.roomId,
     checkpoint: input.checkpoint,
