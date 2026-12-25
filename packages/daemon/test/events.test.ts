@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { requestApproval, resolveApproval } from "../src/approval.ts";
 import { SCHEMA_VERSION } from "../src/db.ts";
@@ -282,4 +284,43 @@ test("LiveTurnRegistry works purely in-memory without persistence", () => {
   reg.abortTurn("r1", "b1");
   assert.equal(idleRoom, "r1");
   assert.equal(reg.getLiveTurn("r1"), null);
+});
+
+test("legacy live_turns.payload column migrates cleanly to payload_json", () => {
+  const home = tempHome();
+  const initial = new GuildStore(home);
+  const bot = initial.listBots()[0]!;
+  initial.close();
+
+  const db = new DatabaseSync(join(home, "guild.sqlite"));
+  db.exec(`
+    DROP TABLE live_turns;
+    CREATE TABLE live_turns (
+      room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+      bot_id TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (room_id, bot_id)
+    );
+  `);
+  db.prepare(
+    "INSERT INTO live_turns (room_id, bot_id, payload, updated_at) VALUES (?, ?, ?, ?)",
+  ).run(
+    "channel-general",
+    bot.id,
+    JSON.stringify({ botId: bot.id, thinking: "legacy thought", steps: [] }),
+    "2026-09-02T07:31:07.974Z",
+  );
+  db.close();
+
+  const reopened = new GuildStore(home);
+  try {
+    const pending = reopened.listInterruptedLiveTurns();
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0]!.roomId, "channel-general");
+    assert.equal(pending[0]!.turn.botId, bot.id);
+    assert.equal(pending[0]!.turn.thinking, "legacy thought");
+  } finally {
+    reopened.close();
+  }
 });

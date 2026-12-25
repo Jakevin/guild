@@ -464,6 +464,21 @@ CREATE TABLE rooms_new (
   }
 }
 
+function migrateLiveTurnsColumn(sqlite: DatabaseSync): void {
+  const cols = sqlite
+    .prepare("PRAGMA table_info(live_turns)")
+    .all() as Array<{ name?: unknown }>;
+  const names = new Set(cols.map((col) => asString(col.name)));
+  if (names.has("payload_json")) return;
+  if (names.has("payload")) {
+    sqlite.exec("ALTER TABLE live_turns RENAME COLUMN payload TO payload_json");
+    return;
+  }
+  sqlite.exec(
+    "ALTER TABLE live_turns ADD COLUMN payload_json TEXT NOT NULL DEFAULT '{}'",
+  );
+}
+
 export class GuildDb {
   readonly sqlite: DatabaseSync;
 
@@ -509,6 +524,7 @@ export class GuildDb {
       /* column already exists on fresh schema */
     }
     migrateRoomsCronKind(this.sqlite);
+    migrateLiveTurnsColumn(this.sqlite);
     try {
       this.sqlite.exec("ALTER TABLE rooms ADD COLUMN assign TEXT");
     } catch {
