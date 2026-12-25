@@ -99,6 +99,9 @@
           posting: false,
           mentionIndex: 0,
           pollTimer: 0,
+          sse: null,
+          sseRoom: "",
+          sseOk: false,
         };
 
         function botById(id) {
@@ -706,9 +709,78 @@
             schedule();
           }
         }
+        function stopRoomEvents() {
+          if (state.sse) {
+            try {
+              state.sse.close();
+            } catch {}
+            state.sse = null;
+          }
+          state.sseRoom = "";
+          state.sseOk = false;
+        }
+        function syncRoomEvents() {
+          if (typeof EventSource !== "function" || !state.kind) {
+            stopRoomEvents();
+            return;
+          }
+          const r = currentRoomRef();
+          if (!r || !r.id) {
+            stopRoomEvents();
+            return;
+          }
+          const url = "/rooms/" + encodeURIComponent(r.id) + "/events";
+          if (state.sse && state.sseRoom === url) return;
+          stopRoomEvents();
+          let src;
+          try {
+            src = new EventSource(url);
+          } catch {
+            return;
+          }
+          state.sse = src;
+          state.sseRoom = url;
+          src.addEventListener("open", () => {
+            if (state.sse !== src) return;
+            state.sseOk = true;
+            schedule();
+          });
+          src.addEventListener("ready", () => {
+            if (state.sse !== src) return;
+            state.sseOk = true;
+            schedule();
+          });
+          src.addEventListener("message", (ev) => {
+            let action = "";
+            try {
+              const parsed = JSON.parse(ev && ev.data ? ev.data : "{}");
+              action = (parsed && parsed.payload && parsed.payload.action) || "";
+            } catch {}
+            const merge = action !== "delete" && action !== "clear";
+            loadMessages({ merge: merge }).catch(() => {});
+          });
+          src.addEventListener("live", () => {
+            pollLive().catch(() => {});
+          });
+          src.addEventListener("approval", () => {
+            pollLive().catch(() => {});
+          });
+          src.addEventListener("error", () => {
+            if (state.sse !== src) return;
+            state.sseOk = false;
+            if (src.readyState === 2) stopRoomEvents();
+            schedule();
+          });
+        }
         function schedule() {
           clearTimeout(state.pollTimer);
-          const ms = !state.kind ? 2500 : isBusy() ? 900 : 2200;
+          const ms = state.sseOk && state.kind
+            ? 10000
+            : !state.kind
+              ? 2500
+              : isBusy()
+                ? 900
+                : 2200;
           state.pollTimer = setTimeout(tick, ms);
         }
         async function openFromHash() {
@@ -724,6 +796,7 @@
             const thread = document.getElementById("thread");
             thread.scrollTop = thread.scrollHeight;
           }
+          syncRoomEvents();
           schedule();
         }
         function mentionAtCursor(el) {

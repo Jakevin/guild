@@ -531,6 +531,9 @@
         liveTimer: null,
         clockTimer: null,
         liveGen: 0,
+        liveSource: null,
+        liveSourceRoom: "",
+        liveSseOk: false,
         mention: null,
         mentionIndex: 0,
         slash: null,
@@ -3033,6 +3036,7 @@
           hideCronSheet();
         }
         await loadMessages();
+        syncRoomEvents();
         syncSendButton();
       }
 
@@ -3461,11 +3465,94 @@
         fitDraft();
         draft.focus();
       }
+      function roomEventsUrl(room) {
+        const r = room || currentRoomRef();
+        if (!r || !r.id) return "";
+        const id = r.kind === "dm" ? dmApiId(r.id) : r.id;
+        return "/rooms/" + encodeURIComponent(id) + "/events";
+      }
+      function stopRoomEvents() {
+        if (state.liveSource) {
+          try {
+            state.liveSource.close();
+          } catch {}
+          state.liveSource = null;
+        }
+        state.liveSourceRoom = "";
+        state.liveSseOk = false;
+      }
+      function resetLivePollInterval() {
+        if (!state.liveTimer) return;
+        const gen = state.liveGen;
+        clearInterval(state.liveTimer);
+        state.liveTimer = setInterval(
+          () => pollLive(gen),
+          state.liveSseOk ? 10000 : 400,
+        );
+      }
+      function syncRoomEvents() {
+        if (typeof EventSource !== "function") {
+          stopRoomEvents();
+          return;
+        }
+        const url = roomEventsUrl(currentRoomRef());
+        if (!url) {
+          stopRoomEvents();
+          return;
+        }
+        if (state.liveSource && state.liveSourceRoom === url) return;
+        stopRoomEvents();
+        let src;
+        try {
+          src = new EventSource(url);
+        } catch {
+          return;
+        }
+        state.liveSource = src;
+        state.liveSourceRoom = url;
+        const onPushLive = () => {
+          if (state.busy) pollLive(state.liveGen);
+          else resumeCurrentLive().catch(() => {});
+        };
+        const onPushMessage = (ev) => {
+          let action = "";
+          try {
+            const parsed = JSON.parse(ev && ev.data ? ev.data : "{}");
+            action = (parsed && parsed.payload && parsed.payload.action) || "";
+          } catch {}
+          const merge = action !== "delete" && action !== "clear";
+          loadMessages({ resume: false, merge: merge }).catch(() => {});
+        };
+        src.addEventListener("open", () => {
+          if (state.liveSource !== src) return;
+          state.liveSseOk = true;
+          resetLivePollInterval();
+        });
+        src.addEventListener("ready", () => {
+          if (state.liveSource !== src) return;
+          state.liveSseOk = true;
+          resetLivePollInterval();
+        });
+        src.addEventListener("message", onPushMessage);
+        src.addEventListener("live", onPushLive);
+        src.addEventListener("approval", onPushLive);
+        src.addEventListener("error", () => {
+          if (state.liveSource !== src) return;
+          state.liveSseOk = false;
+          resetLivePollInterval();
+          if (src.readyState === 2) {
+            stopRoomEvents();
+          }
+        });
+      }
       function startLiveTimers() {
         const gen = state.liveGen;
         if (!state.liveTimer) {
           pollLive(gen);
-          state.liveTimer = setInterval(() => pollLive(gen), 400);
+          state.liveTimer = setInterval(
+            () => pollLive(gen),
+            state.liveSseOk ? 10000 : 400,
+          );
         }
         if (!state.clockTimer) {
           tickLiveClocks();

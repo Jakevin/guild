@@ -134,6 +134,14 @@ CREATE TABLE IF NOT EXISTS cron_runs (
 );
 
 CREATE INDEX IF NOT EXISTS cron_runs_job ON cron_runs(job_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS live_turns (
+  room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (room_id, bot_id)
+);
 `;
 
 type CompactRow = {
@@ -782,12 +790,59 @@ export class GuildDb {
       this.sqlite.prepare("DELETE FROM messages WHERE room_id = ?").run(roomId);
       this.sqlite.prepare("DELETE FROM trajectory WHERE room_id = ?").run(roomId);
       this.sqlite.prepare("DELETE FROM compact WHERE room_id = ?").run(roomId);
+      this.sqlite.prepare("DELETE FROM live_turns WHERE room_id = ?").run(roomId);
       this.sqlite.exec("COMMIT");
     } catch (error) {
       this.sqlite.exec("ROLLBACK");
       throw error;
     }
     rmIfExists(this.warehousePath(roomId));
+  }
+
+  upsertLiveTurn(
+    roomId: string,
+    botId: string,
+    payloadJson: string,
+    updatedAt = new Date().toISOString(),
+  ): void {
+    this.sqlite
+      .prepare(
+        `INSERT INTO live_turns (room_id, bot_id, payload_json, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(room_id, bot_id) DO UPDATE SET
+           payload_json = excluded.payload_json,
+           updated_at = excluded.updated_at`,
+      )
+      .run(roomId, botId, payloadJson, updatedAt);
+  }
+
+  deleteLiveTurn(roomId: string, botId: string): void {
+    this.sqlite
+      .prepare("DELETE FROM live_turns WHERE room_id = ? AND bot_id = ?")
+      .run(roomId, botId);
+  }
+
+  clearLiveTurns(roomId: string): void {
+    this.sqlite.prepare("DELETE FROM live_turns WHERE room_id = ?").run(roomId);
+  }
+
+  listLiveTurnRows(): Array<{
+    roomId: string;
+    botId: string;
+    payloadJson: string;
+    updatedAt: string;
+  }> {
+    const rows = this.sqlite
+      .prepare(
+        "SELECT room_id, bot_id, payload_json, updated_at FROM live_turns ORDER BY updated_at ASC",
+      )
+      .all() as Record<string, unknown>[];
+    return rows.map((row) => ({
+      roomId: asString(row.room_id),
+      botId: asString(row.bot_id),
+      payloadJson: asString(row.payload_json),
+      updatedAt: asString(row.updated_at),
+    }));
   }
 
   writeCompact(roomId: string, compact: CompactRow): void {

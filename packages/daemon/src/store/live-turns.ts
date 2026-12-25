@@ -1,4 +1,5 @@
 import { abortComputerGrant } from "../computer-grant.ts";
+import { publishRoomEvent } from "../events.ts";
 
 export type LiveStep = {
   name: string;
@@ -32,18 +33,146 @@ export type LiveTurn = {
   draft?: string;
   /** Waiting for the human to allow computer use. */
   grant?: "computer";
+  /** Recovered from SQLite after a daemon restart. */
+  interrupted?: boolean;
+};
+
+export type LiveTurnRow = {
+  roomId: string;
+  botId: string;
+  payloadJson: string;
+  updatedAt: string;
+};
+
+export type LiveTurnPersistence = {
+  upsert(
+    roomId: string,
+    botId: string,
+    payloadJson: string,
+    updatedAt: string,
+  ): void;
+  delete(roomId: string, botId: string): void;
+  clearRoom(roomId: string): void;
+  listAll(): LiveTurnRow[];
+};
+
+export type InterruptedLiveTurn = {
+  roomId: string;
+  turn: LiveTurn;
+  steers: string[];
+  updatedAt: string;
+};
+
+type PersistedPayload = {
+  turn: LiveTurn;
+  steers: string[];
 };
 
 export class LiveTurnRegistry {
   private readonly liveTurns = new Map<string, Map<string, LiveTurn>>();
   private readonly pendingSteers = new Map<string, Map<string, string[]>>();
+  private readonly interrupted = new Map<string, Map<string, InterruptedLiveTurn>>();
   private readonly botAborts = new Map<string, Map<string, AbortController>>();
   private readonly turnGroups = new Map<
     AbortSignal,
     { roomId: string; botIds: Set<string>; controller: AbortController }
   >();
 
-  constructor(private readonly onRoomIdle: (roomId: string) => void) {}
+  constructor(
+    private readonly onRoomIdle: (roomId: string) => void,
+    private readonly persistence?: LiveTurnPersistence,
+  ) {
+    if (this.persistence) this.loadInterrupted();
+  }
+
+  private loadInterrupted(): void {
+    if (!this.persistence) return;
+    for (const row of this.persistence.listAll()) {
+      if (!row.roomId) continue;
+      let parsed: PersistedPayload | LiveTurn | null = null;
+      try {
+        parsed = JSON.parse(row.payloadJson) as PersistedPayload | LiveTurn;
+      } catch {
+        this.persistence.delete(row.roomId, row.botId);
+        continue;
+      }
+      if (!parsed || typeof parsed !== "object") continue;
+      const turn: LiveTurn =
+        "turn" in parsed && parsed.turn && typeof parsed.turn === "object"
+          ? { ...parsed.turn, botId: parsed.turn.botId || row.botId, interrupted: true }
+          : { ...(parsed as LiveTurn), botId: (parsed as LiveTurn).botId || row.botId, interrupted: true };
+      const steers =
+        "steers" in parsed && Array.isArray(parsed.steers)
+          ? parsed.steers.filter((item): item is string => typeof item === "string")
+          : [];
+      let room = this.interrupted.get(row.roomId);
+      if (!room) {
+        room = new Map();
+        this.interrupted.set(row.roomId, room);
+      }
+      room.set(row.botId, {
+        roomId: row.roomId,
+        turn,
+        steers,
+        updatedAt: row.updatedAt,
+      });
+    }
+  }
+
+  private persistSnapshot(roomId: string, botId: string): void {
+    if (!this.persistence) return;
+    const turn = this.liveTurns.get(roomId)?.get(botId);
+    if (!turn) return;
+    const payload: PersistedPayload = {
+      turn,
+      steers: this.peekSteers(roomId, botId),
+    };
+    this.persistence.upsert(
+      roomId,
+      botId,
+      JSON.stringify(payload),
+      new Date().toISOString(),
+    );
+  }
+
+  private deleteSnapshot(roomId: string, botId: string): void {
+    if (!this.persistence) return;
+    this.persistence.delete(roomId, botId);
+  }
+
+  listInterruptedLiveTurns(roomId?: string): InterruptedLiveTurn[] {
+    const out: InterruptedLiveTurn[] = [];
+    if (roomId !== undefined) {
+      const room = this.interrupted.get(roomId);
+      if (!room) return out;
+      return [...room.values()];
+    }
+    for (const room of this.interrupted.values()) {
+      for (const entry of room.values()) out.push(entry);
+    }
+    return out;
+  }
+
+  dismissInterruptedLiveTurn(roomId: string, botId: string): boolean {
+    const room = this.interrupted.get(roomId);
+    const removed = Boolean(room?.delete(botId));
+    if (room && room.size === 0) this.interrupted.delete(roomId);
+    if (removed) this.deleteSnapshot(roomId, botId);
+    return removed;
+  }
+
+  takeInterruptedLiveTurn(
+    roomId: string,
+    botId: string,
+  ): InterruptedLiveTurn | null {
+    const room = this.interrupted.get(roomId);
+    const entry = room?.get(botId);
+    if (!entry) return null;
+    room?.delete(botId);
+    if (room && room.size === 0) this.interrupted.delete(roomId);
+    this.deleteSnapshot(roomId, botId);
+    return entry;
+  }
 
   setLiveTurn(roomId: string, turn: LiveTurn): void {
     let room = this.liveTurns.get(roomId);
@@ -51,12 +180,22 @@ export class LiveTurnRegistry {
       room = new Map();
       this.liveTurns.set(roomId, room);
     }
-    room.set(turn.botId || "", turn);
+    const botId = turn.botId || "";
+    room.set(botId, turn);
+    this.persistSnapshot(roomId, botId);
+    publishRoomEvent(roomId, "live", {
+      action: turn.paused ? "pause" : "update",
+      botId,
+      paused: Boolean(turn.paused),
+      grant: turn.grant,
+    });
   }
 
   clearLiveTurn(roomId: string): void {
     this.liveTurns.delete(roomId);
     this.pendingSteers.delete(roomId);
+    this.persistence?.clearRoom(roomId);
+    publishRoomEvent(roomId, "live", { action: "clear" });
   }
 
   dropLiveBotTurn(roomId: string, botId: string): void {
@@ -67,6 +206,8 @@ export class LiveTurnRegistry {
     const steers = this.pendingSteers.get(roomId);
     steers?.delete(botId);
     if (steers && steers.size === 0) this.pendingSteers.delete(roomId);
+    this.deleteSnapshot(roomId, botId);
+    publishRoomEvent(roomId, "live", { action: "drop", botId });
   }
 
   getLiveTurn(roomId: string): LiveTurn | null {
@@ -173,6 +314,8 @@ export class LiveTurnRegistry {
       const controller = this.botAborts.get(roomId)?.get(botId);
       const hadLive = this.dropBotLive(roomId, botId);
       if (controller && !controller.signal.aborted) controller.abort();
+      this.deleteSnapshot(roomId, botId);
+      publishRoomEvent(roomId, "live", { action: "abort", botId });
       this.notifyIfIdle(roomId);
       return hadLive || Boolean(controller);
     }
@@ -180,6 +323,8 @@ export class LiveTurnRegistry {
     this.botAborts.delete(roomId);
     this.liveTurns.delete(roomId);
     this.pendingSteers.delete(roomId);
+    this.persistence?.clearRoom(roomId);
+    publishRoomEvent(roomId, "live", { action: "abort" });
     let aborted = false;
     const seen = new Set<AbortController>();
     for (const [sig, group] of [...this.turnGroups]) {
@@ -249,20 +394,27 @@ export class LiveTurnRegistry {
         room?.delete(botId);
         live?.delete(botId);
         steers?.delete(botId);
+        this.deleteSnapshot(roomId, botId);
       }
       if (room && room.size === 0) this.botAborts.delete(roomId);
       if (live && live.size === 0) this.liveTurns.delete(roomId);
       if (steers && steers.size === 0) this.pendingSteers.delete(roomId);
       if (!group.controller.signal.aborted) group.controller.abort();
+      publishRoomEvent(roomId, "live", { action: "end" });
     } else {
       const live = this.liveTurns.get(roomId);
       const kept = new Map<string, LiveTurn>();
       for (const [id, turn] of live ?? []) {
         if (turn.paused) kept.set(id, turn);
+        else this.deleteSnapshot(roomId, id);
       }
       this.botAborts.delete(roomId);
-      if (kept.size) this.liveTurns.set(roomId, kept);
-      else this.clearLiveTurn(roomId);
+      if (kept.size) {
+        this.liveTurns.set(roomId, kept);
+        publishRoomEvent(roomId, "live", { action: "end" });
+      } else {
+        this.clearLiveTurn(roomId);
+      }
     }
     this.notifyIfIdle(roomId);
   }
@@ -289,7 +441,9 @@ export class LiveTurnRegistry {
       const list = room.get(id) ?? [];
       list.push(body);
       room.set(id, list);
+      this.persistSnapshot(roomId, id);
     }
+    publishRoomEvent(roomId, "live", { action: "steer", botId: botId || undefined });
   }
 
   drainSteers(roomId: string, botId?: string): string[] {
@@ -300,10 +454,13 @@ export class LiveTurnRegistry {
       room.delete(botId);
       if (botId) room.delete("");
       if (room.size === 0) this.pendingSteers.delete(roomId);
+      this.persistSnapshot(roomId, botId);
       return list;
     }
+    const drainedIds = [...room.keys()];
     const all = [...room.values()].flat();
     this.pendingSteers.delete(roomId);
+    for (const id of drainedIds) this.persistSnapshot(roomId, id);
     return all;
   }
 

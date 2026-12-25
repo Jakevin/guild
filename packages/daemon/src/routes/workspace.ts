@@ -1,3 +1,4 @@
+import { publishRoomEvent } from "../events.ts";
 import { StoreError } from "../errors.ts";
 import {
   createBot,
@@ -60,6 +61,7 @@ import {
 import { parseAttachments } from "../handlers/types.ts";
 import { listHostAgents } from "../host-agents.ts";
 import { listHostSkills } from "../host-skills.ts";
+import { handleEventRoutes } from "./events.ts";
 import {
   asRecord,
   draft,
@@ -92,6 +94,8 @@ export async function handleWorkspaceRoutes(ctx: RouteContext): Promise<boolean>
     json(res, 200, workspace(store));
     return true;
   }
+
+  if (await handleEventRoutes(ctx)) return true;
 
   if (method === "POST" && path === "/channels") {
     const body = asRecord(await readJson(req));
@@ -331,20 +335,19 @@ export async function handleWorkspaceRoutes(ctx: RouteContext): Promise<boolean>
     /^\/channels\/([^/]+)\/messages\/([^/]+)\/retry$/,
   );
   if (retryChannel && method === "POST") {
+    const roomId = retryChannel[1];
     const body = asRecord(await readJson(req));
-    json(
-      res,
-      200,
-      await retryMessage(
-        store,
-        retryChannel[1],
-        retryChannel[2],
-        str(body, "body") || undefined,
-        env,
-        str(body, "assigneeId") || undefined,
-        extrasWithMentions(extras, body),
-      ),
+    const result = await retryMessage(
+      store,
+      roomId,
+      retryChannel[2],
+      str(body, "body") || undefined,
+      env,
+      str(body, "assigneeId") || undefined,
+      extrasWithMentions(extras, body),
     );
+    publishRoomEvent(roomId, "message", { action: "retry", messageId: retryChannel[2] });
+    json(res, 200, result);
     return true;
   }
 
@@ -354,19 +357,17 @@ export async function handleWorkspaceRoutes(ctx: RouteContext): Promise<boolean>
   if (retryDm && method === "POST") {
     const room = resolveDm(store, retryDm[1]);
     const body = asRecord(await readJson(req));
-    json(
-      res,
-      200,
-      await retryMessage(
-        store,
-        room.id,
-        retryDm[2],
-        str(body, "body") || undefined,
-        env,
-        str(body, "assigneeId") || undefined,
-        extrasWithMentions(extras, body),
-      ),
+    const result = await retryMessage(
+      store,
+      room.id,
+      retryDm[2],
+      str(body, "body") || undefined,
+      env,
+      str(body, "assigneeId") || undefined,
+      extrasWithMentions(extras, body),
     );
+    publishRoomEvent(room.id, "message", { action: "retry", messageId: retryDm[2] });
+    json(res, 200, result);
     return true;
   }
 
@@ -448,28 +449,40 @@ export async function handleWorkspaceRoutes(ctx: RouteContext): Promise<boolean>
 
   const channelComputer = path.match(/^\/channels\/([^/]+)\/computer$/);
   if (channelComputer && method === "POST") {
+    const roomId = decodeURIComponent(channelComputer[1]);
     const body = asRecord(await readJson(req));
-    json(
-      res,
-      200,
-      answerComputerUse(
-        store,
-        decodeURIComponent(channelComputer[1]),
-        str(body, "botId"),
-        body.allow === true,
-      ),
+    const result = answerComputerUse(
+      store,
+      roomId,
+      str(body, "botId"),
+      body.allow === true,
     );
+    publishRoomEvent(roomId, "approval", {
+      action: "resolved",
+      tool: "computer",
+      botId: str(body, "botId"),
+      allowed: body.allow === true,
+    });
+    json(res, 200, result);
     return true;
   }
   const dmComputer = path.match(/^\/dms\/([^/]+)\/computer$/);
   if (dmComputer && method === "POST") {
     const room = resolveDm(store, dmComputer[1]);
     const body = asRecord(await readJson(req));
-    json(
-      res,
-      200,
-      answerComputerUse(store, room.id, str(body, "botId"), body.allow === true),
+    const result = answerComputerUse(
+      store,
+      room.id,
+      str(body, "botId"),
+      body.allow === true,
     );
+    publishRoomEvent(room.id, "approval", {
+      action: "resolved",
+      tool: "computer",
+      botId: str(body, "botId"),
+      allowed: body.allow === true,
+    });
+    json(res, 200, result);
     return true;
   }
 
@@ -509,37 +522,34 @@ export async function handleWorkspaceRoutes(ctx: RouteContext): Promise<boolean>
 
   const channelSteer = path.match(/^\/channels\/([^/]+)\/steer$/);
   if (channelSteer && method === "POST") {
+    const roomId = decodeURIComponent(channelSteer[1]);
     const body = asRecord(await readJson(req));
-    json(
-      res,
-      201,
-      steerUserMessage(
-        store,
-        decodeURIComponent(channelSteer[1]),
-        str(body, "body"),
-        parseAttachments(body.attachments),
-        str(body, "replyTo") || undefined,
-        str(body, "botId") || undefined,
-      ),
+    const result = steerUserMessage(
+      store,
+      roomId,
+      str(body, "body"),
+      parseAttachments(body.attachments),
+      str(body, "replyTo") || undefined,
+      str(body, "botId") || undefined,
     );
+    publishRoomEvent(roomId, "message", { action: "steer", botId: str(body, "botId") || undefined });
+    json(res, 201, result);
     return true;
   }
   const dmSteer = path.match(/^\/dms\/([^/]+)\/steer$/);
   if (dmSteer && method === "POST") {
     const room = resolveDm(store, dmSteer[1]);
     const body = asRecord(await readJson(req));
-    json(
-      res,
-      201,
-      steerUserMessage(
-        store,
-        room.id,
-        str(body, "body"),
-        parseAttachments(body.attachments),
-        str(body, "replyTo") || undefined,
-        str(body, "botId") || undefined,
-      ),
+    const result = steerUserMessage(
+      store,
+      room.id,
+      str(body, "body"),
+      parseAttachments(body.attachments),
+      str(body, "replyTo") || undefined,
+      str(body, "botId") || undefined,
     );
+    publishRoomEvent(room.id, "message", { action: "steer", botId: str(body, "botId") || undefined });
+    json(res, 201, result);
     return true;
   }
 
@@ -547,26 +557,21 @@ export async function handleWorkspaceRoutes(ctx: RouteContext): Promise<boolean>
     /^\/channels\/([^/]+)\/messages\/([^/]+)$/,
   );
   if (channelMessageOne && method === "DELETE") {
-    json(
-      res,
-      200,
-      deleteRoomMessage(
-        store,
-        decodeURIComponent(channelMessageOne[1]),
-        decodeURIComponent(channelMessageOne[2]),
-      ),
-    );
+    const roomId = decodeURIComponent(channelMessageOne[1]);
+    const messageId = decodeURIComponent(channelMessageOne[2]);
+    const result = deleteRoomMessage(store, roomId, messageId);
+    publishRoomEvent(roomId, "message", { action: "delete", messageId });
+    json(res, 200, result);
     return true;
   }
 
   const dmMessageOne = path.match(/^\/dms\/([^/]+)\/messages\/([^/]+)$/);
   if (dmMessageOne && method === "DELETE") {
     const room = resolveDm(store, dmMessageOne[1]);
-    json(
-      res,
-      200,
-      deleteRoomMessage(store, room.id, decodeURIComponent(dmMessageOne[2])),
-    );
+    const messageId = decodeURIComponent(dmMessageOne[2]);
+    const result = deleteRoomMessage(store, room.id, messageId);
+    publishRoomEvent(room.id, "message", { action: "delete", messageId });
+    json(res, 200, result);
     return true;
   }
 
@@ -576,21 +581,20 @@ export async function handleWorkspaceRoutes(ctx: RouteContext): Promise<boolean>
     return true;
   }
   if (channelMessages && method === "POST") {
+    const roomId = channelMessages[1];
     const body = asRecord(await readJson(req));
-    json(
-      res,
-      201,
-      await postUserMessage(
-        store,
-        channelMessages[1],
-        str(body, "body"),
-        env,
-        str(body, "replyTo") || undefined,
-        parseAttachments(body.attachments),
-        str(body, "assigneeId") || undefined,
-        extrasWithMentions(extras, body),
-      ),
+    const result = await postUserMessage(
+      store,
+      roomId,
+      str(body, "body"),
+      env,
+      str(body, "replyTo") || undefined,
+      parseAttachments(body.attachments),
+      str(body, "assigneeId") || undefined,
+      extrasWithMentions(extras, body),
     );
+    publishRoomEvent(roomId, "message", { action: "create" });
+    json(res, 201, result);
     return true;
   }
 
@@ -602,26 +606,26 @@ export async function handleWorkspaceRoutes(ctx: RouteContext): Promise<boolean>
   }
   if (dmMessages && method === "DELETE") {
     const room = resolveDm(store, dmMessages[1]);
-    json(res, 200, clearBareDm(store, room.id));
+    const result = clearBareDm(store, room.id);
+    publishRoomEvent(room.id, "message", { action: "clear" });
+    json(res, 200, result);
     return true;
   }
   if (dmMessages && method === "POST") {
     const room = resolveDm(store, dmMessages[1]);
     const body = asRecord(await readJson(req));
-    json(
-      res,
-      201,
-      await postUserMessage(
-        store,
-        room.id,
-        str(body, "body"),
-        env,
-        str(body, "replyTo") || undefined,
-        parseAttachments(body.attachments),
-        str(body, "assigneeId") || undefined,
-        extrasWithMentions(extras, body),
-      ),
+    const result = await postUserMessage(
+      store,
+      room.id,
+      str(body, "body"),
+      env,
+      str(body, "replyTo") || undefined,
+      parseAttachments(body.attachments),
+      str(body, "assigneeId") || undefined,
+      extrasWithMentions(extras, body),
     );
+    publishRoomEvent(room.id, "message", { action: "create" });
+    json(res, 201, result);
     return true;
   }
 

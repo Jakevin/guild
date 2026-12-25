@@ -58,6 +58,7 @@ import {
 import { LibraryFileStore } from "./store/library-files.ts";
 import {
   LiveTurnRegistry,
+  type InterruptedLiveTurn,
   type LiveStep,
   type LiveTrace,
   type LiveTurn,
@@ -78,6 +79,7 @@ export {
   isFailedAssistantReply,
   isGeneralChannel,
   slugify,
+  type InterruptedLiveTurn,
   type LiveStep,
   type LiveTrace,
   type LiveTurn,
@@ -92,9 +94,18 @@ export class GuildStore {
 
   constructor(readonly dataDir: string) {
     this.db = openGuildDb(dataDir);
-    this.live = new LiveTurnRegistry((roomId) => {
-      this.db.spillColdTrajectory(roomId);
-    });
+    this.live = new LiveTurnRegistry(
+      (roomId) => {
+        this.db.spillColdTrajectory(roomId);
+      },
+      {
+        upsert: (roomId, botId, payloadJson, updatedAt) =>
+          this.db.upsertLiveTurn(roomId, botId, payloadJson, updatedAt),
+        delete: (roomId, botId) => this.db.deleteLiveTurn(roomId, botId),
+        clearRoom: (roomId) => this.db.clearLiveTurns(roomId),
+        listAll: () => this.db.listLiveTurnRows(),
+      },
+    );
     this.files = new LibraryFileStore(dataDir, (id) => this.getRoom(id));
     this.index = new GuildIndexStore(
       this.db,
@@ -263,6 +274,21 @@ export class GuildStore {
 
   listLiveTurns(): { roomId: string; turn: LiveTurn }[] {
     return this.live.listLiveTurns();
+  }
+
+  listInterruptedLiveTurns(roomId?: string): InterruptedLiveTurn[] {
+    return this.live.listInterruptedLiveTurns(roomId);
+  }
+
+  dismissInterruptedLiveTurn(roomId: string, botId: string): boolean {
+    return this.live.dismissInterruptedLiveTurn(roomId, botId);
+  }
+
+  takeInterruptedLiveTurn(
+    roomId: string,
+    botId: string,
+  ): InterruptedLiveTurn | null {
+    return this.live.takeInterruptedLiveTurn(roomId, botId);
   }
 
   beginTurn(roomId: string, botIds: string[] = [""]): AbortSignal {
