@@ -35,3 +35,45 @@ test("open browser only on a local TTY", () => {
   assert.equal(shouldOpenBrowser(true, { GUILD_NO_OPEN: "1" }), false);
   assert.equal(shouldOpenBrowser(true, { SSH_CONNECTION: "1 2 3 4" }), false);
 });
+
+test("guildd acp and eval subcommands", () => {
+  assert.deepEqual(parseGuildCli(["node", "guildd", "acp"]), {
+    help: false,
+    version: false,
+    open: false,
+    command: "acp",
+  });
+  assert.deepEqual(
+    parseGuildCli([
+      "node",
+      "guildd",
+      "eval",
+      "fixtures/run.jsonl",
+      "--json",
+      "--max-error-rate",
+      "0.25",
+      "--max-tokens=5000",
+      "--fail-on-stall",
+    ]),
+    {
+      help: false,
+      version: false,
+      open: false,
+      command: "eval",
+      evalPath: "fixtures/run.jsonl",
+      evalJson: true,
+      evalMaxErrorRate: 0.25,
+      evalMaxTokens: 5000,
+      evalFailOnStall: true,
+    },
+  );
+  assert.match(parseGuildCli(["node", "guildd", "eval"]).error || "", /requires a <path>/);
+  assert.match(
+    parseGuildCli(["node", "guildd", "eval", "a.jsonl", "--max-error-rate", "2"]).error || "",
+    /invalid --max-error-rate/,
+  );
+  assert.match(
+    parseGuildCli(["node", "guildd", "eval", "a.jsonl", "--max-tokens", "-1"]).error || "",
+    /invalid --max-tokens/,
+  );
+});

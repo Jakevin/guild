@@ -1,10 +1,13 @@
 import { execFile } from "node:child_process";
-import { startGuildDaemon } from "./start.ts";
+import { startAcpServer } from "./acp.ts";
 import {
   guildCliHelp,
   parseGuildCli,
   shouldOpenBrowser,
 } from "./cli-args.ts";
+import { runEvalCli } from "./eval.ts";
+import { startGuildDaemon } from "./start.ts";
+import { defaultDataDir, GuildStore } from "./store.ts";
 import { guildVersion } from "./version.ts";
 
 const opts = parseGuildCli(process.argv);
@@ -16,6 +19,27 @@ if (opts.error) {
   process.stdout.write(guildCliHelp());
 } else if (opts.version) {
   process.stdout.write(`${guildVersion()}\n`);
+} else if (opts.command === "eval") {
+  process.exitCode = runEvalCli({
+    targetPath: opts.evalPath!,
+    json: opts.evalJson,
+    thresholds: {
+      maxErrorRate: opts.evalMaxErrorRate,
+      maxTokens: opts.evalMaxTokens,
+      failOnStall: opts.evalFailOnStall,
+    },
+  });
+} else if (opts.command === "acp") {
+  const store = new GuildStore(defaultDataDir(process.env));
+  const server = startAcpServer({ store, env: process.env });
+  const closeAcp = () => {
+    server.close();
+  };
+  process.once("SIGINT", closeAcp);
+  process.once("SIGTERM", closeAcp);
+  void server.closed.finally(() => {
+    store.close();
+  });
 } else {
   if (opts.port !== undefined) process.env.GUILD_PORT = String(opts.port);
   const started = startGuildDaemon();
