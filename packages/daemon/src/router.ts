@@ -9,6 +9,7 @@ import {
   sameOrigin,
   type RouteContext,
 } from "./routes/http.ts";
+import { handleA2aRoute } from "./a2a.ts";
 import { handleIntegrationRoutes } from "./routes/integrations.ts";
 import { handleModelRoutes } from "./routes/models.ts";
 import { handleStaticRoutes } from "./routes/static.ts";
@@ -43,6 +44,7 @@ export async function handleRequest(
     if (await handleWorkspaceRoutes(ctx)) return;
     if (await handleModelRoutes(ctx)) return;
     if (await handleIntegrationRoutes(ctx)) return;
+    if (await handleA2aRoute(ctx)) return;
 
     json(res, 404, { error: "not_found", path });
   } catch (error) {
