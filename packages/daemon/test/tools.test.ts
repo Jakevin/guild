@@ -846,7 +846,7 @@ test("tool loop last-resort round fuse and Hermes wrap tools=None", () => {
   assert.match(loop, /wrapPrompt/);
   assert.match(llm, /wrap\s*\? \{\}\s*: \{ tools: catalog, tool_choice: "auto" \}/);
   assert.doesNotMatch(llm, /wrap[\s\S]{0,120}tool_choice:\s*"none"/);
-  assert.match(llm, /wrap \? \{\} : \{ tools \}/);
+  assert.match(llm, /wrap \? \{\} : \{ tools: cachedTools \}/);
   assert.match(llm, /wrap \? \{\} : \{ tools, tool_choice: "auto" \}/);
   assert.match(oauth, /useTools && !wrap \? \{ tools \}/);
   const cc = readFileSync(

@@ -173,7 +173,7 @@ export async function builtinExecute(
     if (name.startsWith("mcp__")) {
       const { callMcpTool } = await import("../mcp.ts");
       if (!ctx.dataDir) return { text: "mcp needs a dataDir", isError: true };
-      return callMcpTool(ctx.dataDir, name, args, ctx.mcpTools ?? []);
+      return callMcpTool(ctx.dataDir, name, args, ctx.mcpTools ?? [], undefined, ctx.env);
     }
     return { text: unknownToolMessage(name, knownToolNames(ctx)), isError: true };
   } catch (error) {

@@ -1,6 +1,6 @@
 # Security
 
-**Default sandbox is `workspace_write`:** `run` / `write` stay in the workspace (plus `/tmp` and `{GUILD_HOME}/cache`). MCP, `browser`, `image_gen`, and `tts` are refused. It is still a tool gate, not an OS jail — a `run` whose cwd is inside the workspace can `cat ~/.npmrc`. Opt in to `full_access` (`GUILD_SANDBOX` or Position `sandbox: full_access`) for the unsandboxed shell. Treat Guild as a workshop / experiment, not as something you point at untrusted prompts, untrusted repos, or a machine you cannot afford to lose files on.
+**Default sandbox is `workspace_write`:** `run` / `write` stay in the workspace (plus `/tmp` and `{GUILD_HOME}/cache`). MCP, `browser`, `computer`, `image_gen`, and `tts` are refused. It is still a tool gate, not an OS jail — a `run` whose cwd is inside the workspace can `cat ~/.npmrc`. Opt in to `full_access` (`GUILD_SANDBOX` or Position `sandbox: full_access`) for the unsandboxed shell. Treat Guild as a workshop / experiment, not as something you point at untrusted prompts, untrusted repos, or a machine you cannot afford to lose files on.
 
 ## What ships today
 
@@ -12,8 +12,8 @@ Guild bots can call local tools. The process is `guildd` running as **you**.
 | `write` | Writes any path the process can write. Creates parent folders. |
 | `read` / `list` | Read any path the process can read. |
 | `skill` / `spawn` / `image_gen` | In-process. `spawn` cannot nest. Read-only subagents cannot `write`. |
-| `browser` | Local Chrome/Chromium/Edge/Brave over CDP. Default (`GUILD_BROWSER_REAL_PROFILE=1`): snapshots the **active** Chrome profile (`Local State` → `last_used`) into `{GUILD_HOME}/browser-profile/chrome/` (cookies/logins via sqlite backup; dir mode `0700`) and drives **that copy**. Never opens the live profile (Chrome 136+). Set `GUILD_BROWSER_REAL_PROFILE=0` for a throwaway profile (no logins); turning it off deletes the snapshot. Windows: Chrome must be fully quit or the cookie DB is locked. |
-| MCP (`mcp__server__tool`) | `guildd` spawns a **stdio child as you**. Sources: `{GUILD_HOME}/mcp.json` **and** host Claude / Cursor / Codex configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.codex/config.toml`). Same-name `mcp.json` wins; leftover host row is skipped. **No import / consent prompt** — host servers are live as soon as `guildd` lists tools. Env is inherited, then overlayed with that server's `env`. Timeout 5 minutes. Caps: 40 tools per server, 80 total. |
+| `browser` | Local Chrome/Chromium/Edge/Brave over CDP. Navigation blocks loopback, RFC1918, CGNAT, link-local / cloud metadata IPs, and DNS resolutions pointing to them by default (`GUILD_BROWSER_ALLOW_PRIVATE=1` opts in for local dev). Default (`GUILD_BROWSER_REAL_PROFILE=1`): snapshots the **active** Chrome profile (`Local State` → `last_used`) into `{GUILD_HOME}/browser-profile/chrome/` (cookies/logins via sqlite backup; dir mode `0700`) and drives **that copy**. Never opens the live profile (Chrome 136+). Set `GUILD_BROWSER_REAL_PROFILE=0` for a throwaway profile (no logins); turning it off deletes the snapshot. Windows: Chrome must be fully quit or the cookie DB is locked. |
+| MCP (`mcp__server__tool`) | `guildd` spawns a **stdio child as you**. Sources: `{GUILD_HOME}/mcp.json` **and** host Claude / Cursor / Codex configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.codex/config.toml`). Same-name `mcp.json` wins; leftover host row is skipped. **No import / consent prompt** — host servers are live as soon as `guildd` lists tools (set `GUILD_ALLOW_HOST_MCP=0` to disable live host MCP while keeping `mcp.json`). Env is inherited, then overlayed with that server's `env`. Timeout 5 minutes. Caps: 40 tools per server, 80 total. |
 
 The only hard refusals in `run` are a narrow `rm -rf /` pattern and `mkfs`. That is not an OS jail.
 
@@ -23,7 +23,7 @@ MCP blast radius is larger than a skill: it is another process with your uid, yo
 
 Names match Codex: `read_only` | `workspace_write` | `full_access`. Unset = `workspace_write`, unless the bot's POSITION.md has a `sandbox:` line (`GUILD_SANDBOX` still wins).
 
-| Mode | `run` / `write` | MCP / `image_gen` / `browser` / `tts` |
+| Mode | `run` / `write` | MCP / `image_gen` / `browser` / `computer` / `tts` |
 |---|---|---|
 | `workspace_write` (default) | `GUILD_WORKSPACE` (else the Guild checkout), plus `/tmp` and `{GUILD_HOME}/cache`. Relative paths resolve in the workspace. `run` cwd defaults to that workspace. | Refused (child is unsandboxed) |
 | `full_access` | Any path the process can touch. `run` cwd defaults to `$HOME`. | Allowed |
@@ -51,7 +51,7 @@ Data lives under `GUILD_HOME` (default `~/.guild`): `guild.sqlite` (rooms, messa
 
 **Network boundaries: loopback, Tailscale, and `/m` (no authentication).** `guildd` has **no user authentication** — there are no passwords, API tokens, or session logins on the web UI or `/m`. The `sameOrigin` check only guards against browser cross-origin requests by ensuring `Origin` matches local authorities (loopback `127.0.0.1`, RFC1918 private subnets, Tailscale CGNAT `100.64/10`, and MagicDNS `*.ts.net`). If `guildd` is bound to a LAN or Tailscale address (via `GUILD_HOST` or `--host`), anyone on that network who can reach port 7420 can open `/` or `/m`, read channels and attachments, post messages, steer active turns, and trigger tools executing as your user account. Keep `guildd` bound to `127.0.0.1` (the default) unless you deliberately accept that blast radius.
 
-**`workspace_write` is a Guild tool gate, not a shell jail.** `gateTool` checks the `run` cwd and `write` / `read` / `list` paths against `GUILD_WORKSPACE` (else this checkout), plus `/tmp` and `{GUILD_HOME}/cache`. MCP, `image_gen`, and `browser` are refused because they are unsandboxed. The command body is still `execFile($SHELL, ["-lc", command])` as you. A `run` whose cwd is inside the workspace can `cat ~/.npmrc`, `curl`, or `rm` whatever your user can. It is not Seatbelt, bubblewrap, or Codex `app-server` isolation.
+**`workspace_write` is a Guild tool gate, not a shell jail.** `gateTool` checks the `run` cwd and `write` / `read` / `list` paths against `GUILD_WORKSPACE` (else this checkout), plus `/tmp` and `{GUILD_HOME}/cache` (which also holds mode-`0600` redacted spill logs for truncated tool outputs under `cache/tool-output/`). MCP, `image_gen`, `browser`, `computer`, and `tts` are refused because they are unsandboxed. The command body is still `execFile($SHELL, ["-lc", command])` as you. A `run` whose cwd is inside the workspace can `cat ~/.npmrc`, `curl`, or `rm` whatever your user can. It is not Seatbelt, bubblewrap, or Codex `app-server` isolation.
 
 ## What is not here
 
