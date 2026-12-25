@@ -12,6 +12,7 @@ import {
   promoteSpawnEvent,
   synthesizeTrajectory,
   turnTrajectoryEvents,
+  userTrajectoryEvent,
 } from "../src/trajectory.ts";
 
 function tempHome(): string {
@@ -307,4 +308,56 @@ test("POST then GET trajectory includes the user event and a log file", async ()
   } finally {
     await closeServer(server);
   }
+});
+
+test("trajectory events redact secrets across user, turn, and synthesized records", () => {
+  const secretKey = "sk-ant-api03-secretvalue123456";
+  const ghToken = "ghp_123456789012345678901234567890";
+  const url = "https://example.com/hook?access_token=abc999xyz&ok=1";
+
+  const user = userTrajectoryEvent("u1", `curl "${url}" with ${secretKey}`);
+  assert.doesNotMatch(JSON.stringify(user), /abc999xyz|sk-ant-api03/);
+  assert.match(user.summary, /access_token=\[redacted\]&ok=1/);
+  assert.match(user.summary, /\[redacted-key\]/);
+
+  const turn = turnTrajectoryEvents({
+    turnId: "t1",
+    botId: "bot-rd",
+    system: `env has ${ghToken}`,
+    thinking: `saw ${secretKey}`,
+    traces: [
+      {
+        name: "run",
+        args: { command: `curl "${url}"` },
+        text: `Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abcdef`,
+        isError: false,
+      },
+    ],
+    text: `done with ${ghToken}`,
+  });
+  const dump = JSON.stringify(turn);
+  assert.doesNotMatch(dump, /sk-ant-api03|ghp_123456|abc999xyz|eyJhbGciOiJIUzI1NiJ9/);
+  assert.match(dump, /Bearer \[redacted\]/);
+
+  const derived = synthesizeTrajectory([
+    {
+      id: "u1",
+      roomId: "r1",
+      author: "you",
+      body: `key ${secretKey}`,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      id: "a1",
+      roomId: "r1",
+      author: "bot-rd",
+      body: `url ${url}`,
+      parts: [
+        { type: "tool", name: "run", detail: url, output: ghToken, isError: false },
+      ],
+      createdAt: "2026-01-01T00:00:01.000Z",
+    },
+  ]);
+  const derivedDump = JSON.stringify(derived);
+  assert.doesNotMatch(derivedDump, /sk-ant-api03|ghp_123456|abc999xyz/);
 });

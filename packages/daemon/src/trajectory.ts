@@ -1,4 +1,5 @@
 import type { ChatMessage } from "@guild/protocol";
+import { redactSecrets } from "./memory.ts";
 import type { ToolTrace } from "./tools/types.ts";
 
 export type TrajectoryKind =
@@ -81,17 +82,31 @@ export function promoteSpawnEvent<T extends { kind: string; summary: string; pay
   };
 }
 
+function redactValue(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (typeof value === "string") return redactSecrets(value);
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return value;
+  seen.add(value);
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, seen));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = redactValue(v, seen);
+  }
+  return out;
+}
+
 function cap(value: unknown): unknown {
-  if (typeof value === "string") {
-    return value.length > FIELD_CAP ? value.slice(0, FIELD_CAP) : value;
+  const safe = redactValue(value);
+  if (typeof safe === "string") {
+    return safe.length > FIELD_CAP ? safe.slice(0, FIELD_CAP) : safe;
   }
   try {
-    const raw = JSON.stringify(value);
+    const raw = JSON.stringify(safe);
     if (raw && raw.length > FIELD_CAP) return raw.slice(0, FIELD_CAP);
   } catch {
     /* ignore */
   }
-  return value;
+  return safe;
 }
 
 export function userTrajectoryEvent(
@@ -103,8 +118,8 @@ export function userTrajectoryEvent(
     ts,
     turnId: messageId,
     kind: "user",
-    summary: clip(body),
-    payload: { body },
+    summary: clip(redactSecrets(body)),
+    payload: cap({ body }),
   };
 }
 
@@ -144,7 +159,7 @@ export function turnTrajectoryEvents(input: {
       turnId,
       botId,
       kind: "system",
-      summary: clip(input.system),
+      summary: clip(redactSecrets(input.system)),
       payload: cap(input.system),
     });
   }
@@ -164,7 +179,7 @@ export function turnTrajectoryEvents(input: {
       turnId,
       botId,
       kind: "thinking",
-      summary: clip(input.thinking),
+      summary: clip(redactSecrets(input.thinking)),
       result: String(cap(input.thinking)),
     });
   }
@@ -176,7 +191,7 @@ export function turnTrajectoryEvents(input: {
         turnId,
         botId,
         kind: "skill",
-        summary: `${name}${trace.running ? " …" : ""}`,
+        summary: redactSecrets(`${name}${trace.running ? " …" : ""}`),
         payload: cap(trace.args),
         result: String(cap(trace.text ?? "")),
         isError: trace.isError,
@@ -208,9 +223,11 @@ export function turnTrajectoryEvents(input: {
         botId,
         kind: "spawn",
         summary: clip(
-          trace.name === "read_spawn"
-            ? `read ${waitId || agent}${trace.running ? " …" : ""}`
-            : `${agent}${bg}${label ? " · " + label : ""}${prompt ? " — " + prompt : ""}${trace.running ? " …" : ""}`,
+          redactSecrets(
+            trace.name === "read_spawn"
+              ? `read ${waitId || agent}${trace.running ? " …" : ""}`
+              : `${agent}${bg}${label ? " · " + label : ""}${prompt ? " — " + prompt : ""}${trace.running ? " …" : ""}`,
+          ),
         ),
         payload: cap(trace.args),
         result: String(cap(trace.text ?? "")),
@@ -227,7 +244,7 @@ export function turnTrajectoryEvents(input: {
       turnId,
       botId,
       kind: "tool",
-      summary: clip(`${trace.name} ${detail}${trace.running ? " …" : ""}`),
+      summary: clip(redactSecrets(`${trace.name} ${detail}${trace.running ? " …" : ""}`)),
       payload: cap({ name: trace.name, args: trace.args }),
       result: String(cap(trace.text ?? "")),
       isError: trace.isError,
@@ -238,7 +255,7 @@ export function turnTrajectoryEvents(input: {
     turnId,
     botId,
     kind: "assistant",
-    summary: clip(input.text),
+    summary: clip(redactSecrets(input.text)),
     result: String(cap(input.text)),
   });
   return events;
@@ -286,8 +303,8 @@ export function synthesizeTrajectory(messages: ChatMessage[]): TrajectoryEvent[]
         ts,
         turnId,
         kind: "user",
-        summary: clip(msg.body),
-        payload: { body: msg.body },
+        summary: clip(redactSecrets(msg.body)),
+        payload: cap({ body: msg.body }),
       });
       continue;
     }
@@ -302,8 +319,8 @@ export function synthesizeTrajectory(messages: ChatMessage[]): TrajectoryEvent[]
           turnId,
           botId: msg.author,
           kind: "thinking",
-          summary: clip(part.text),
-          result: part.text,
+          summary: clip(redactSecrets(part.text)),
+          result: String(cap(part.text)),
         });
         continue;
       }
@@ -314,9 +331,9 @@ export function synthesizeTrajectory(messages: ChatMessage[]): TrajectoryEvent[]
           turnId,
           botId: msg.author,
           kind: "skill",
-          summary: part.name,
-          payload: { name: part.name },
-          result: part.output || "",
+          summary: redactSecrets(part.name),
+          payload: cap({ name: part.name }),
+          result: String(cap(part.output || "")),
         });
         continue;
       }
@@ -329,14 +346,16 @@ export function synthesizeTrajectory(messages: ChatMessage[]): TrajectoryEvent[]
           botId: msg.author,
           kind: spawnish ? "spawn" : "tool",
           summary: clip(
-            part.name === "read_spawn"
-              ? `read ${part.detail || ""}`
-              : part.name === "spawn"
-                ? part.detail || part.label || "spawn"
-                : `${part.name} ${part.detail}`,
+            redactSecrets(
+              part.name === "read_spawn"
+                ? `read ${part.detail || ""}`
+                : part.name === "spawn"
+                  ? part.detail || part.label || "spawn"
+                  : `${part.name} ${part.detail}`,
+            ),
           ),
-          payload: { name: part.name, detail: part.detail },
-          result: part.output,
+          payload: cap({ name: part.name, detail: part.detail }),
+          result: String(cap(part.output)),
           isError: part.isError,
         });
         continue;
@@ -347,8 +366,8 @@ export function synthesizeTrajectory(messages: ChatMessage[]): TrajectoryEvent[]
         turnId,
         botId: msg.author,
         kind: "assistant",
-        summary: clip(part.text),
-        result: part.text,
+        summary: clip(redactSecrets(part.text)),
+        result: String(cap(part.text)),
       });
     }
   }

@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import {
   chmodSync,
   closeSync,
@@ -94,6 +96,160 @@ export function realProfileEnabled(env: NodeJS.ProcessEnv = process.env): boolea
   const raw = (env.GUILD_BROWSER_REAL_PROFILE ?? "1").trim().toLowerCase();
   if (!raw) return true;
   return raw !== "0" && raw !== "false" && raw !== "no" && raw !== "off";
+}
+
+export function allowPrivateBrowserUrls(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = (env.GUILD_BROWSER_ALLOW_PRIVATE ?? "").trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes" || raw === "on";
+}
+
+function parseIpv4Octets(ip: string): [number, number, number, number] | null {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const value = Number(part);
+    if (!Number.isInteger(value) || value > 255) return null;
+    octets.push(value);
+  }
+  return octets as [number, number, number, number];
+}
+
+function isPrivateOrReservedIpv4([a, b]: [number, number, number, number]): boolean {
+  if (a === 0) return true; // 0.0.0.0/8 unspecified
+  if (a === 10) return true; // 10.0.0.0/8 RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
+  return false;
+}
+
+function parseIpv6Groups(raw: string): number[] | null {
+  let addr = raw.toLowerCase();
+  const zoneIdx = addr.indexOf("%");
+  if (zoneIdx >= 0) addr = addr.slice(0, zoneIdx);
+  const lastColon = addr.lastIndexOf(":");
+  if (lastColon >= 0 && addr.slice(lastColon + 1).includes(".")) {
+    const v4 = parseIpv4Octets(addr.slice(lastColon + 1));
+    if (!v4) return null;
+    const hi = ((v4[0] << 8) | v4[1]).toString(16);
+    const lo = ((v4[2] << 8) | v4[3]).toString(16);
+    addr = `${addr.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = addr.split("::");
+  if (halves.length > 2) return null;
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const parts = side.split(":");
+    const out: number[] = [];
+    for (const part of parts) {
+      if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+      out.push(Number.parseInt(part, 16));
+    }
+    return out;
+  };
+  const left = parseSide(halves[0]);
+  if (!left) return null;
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const right = parseSide(halves[1]);
+  if (!right) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+export function isPrivateOrReservedIp(ip: string): boolean {
+  let addr = String(ip || "").trim();
+  if (addr.startsWith("[") && addr.endsWith("]")) addr = addr.slice(1, -1);
+  const zoneIdx = addr.indexOf("%");
+  if (zoneIdx >= 0) addr = addr.slice(0, zoneIdx);
+  const v4 = parseIpv4Octets(addr);
+  if (v4) return isPrivateOrReservedIpv4(v4);
+  const v6 = parseIpv6Groups(addr);
+  if (!v6) return false;
+  const allZero = v6.every((g) => g === 0);
+  if (allZero) return true; // ::
+  if (v6.slice(0, 7).every((g) => g === 0) && v6[7] === 1) return true; // ::1
+  if ((v6[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((v6[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  const isV4Mapped = v6.slice(0, 5).every((g) => g === 0) && v6[5] === 0xffff;
+  const isV4Compat = v6.slice(0, 6).every((g) => g === 0);
+  const isNat64 =
+    v6[0] === 0x0064 &&
+    v6[1] === 0xff9b &&
+    v6.slice(2, 6).every((g) => g === 0);
+  if (isV4Mapped || isV4Compat || isNat64) {
+    return isPrivateOrReservedIpv4([
+      (v6[6] >> 8) & 0xff,
+      v6[6] & 0xff,
+      (v6[7] >> 8) & 0xff,
+      v6[7] & 0xff,
+    ]);
+  }
+  return false;
+}
+
+type LookupAll = (
+  hostname: string,
+  options: { all: true; verbatim: true },
+) => Promise<Array<{ address: string }>>;
+
+const BLOCKED_BROWSER_HOSTS = new Set([
+  "localhost",
+  "metadata.google.internal",
+]);
+
+export async function assertSafeBrowserUrl(
+  url: string,
+  options: { env?: NodeJS.ProcessEnv; lookup?: LookupAll } = {},
+): Promise<URL> {
+  const raw = String(url || "").trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`invalid browser url: ${raw}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`refused browser url scheme: ${parsed.protocol}`);
+  }
+  if (allowPrivateBrowserUrls(options.env ?? process.env)) return parsed;
+  let host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  if (!host) throw new Error(`invalid browser url: ${raw}`);
+  if (BLOCKED_BROWSER_HOSTS.has(host) || host.endsWith(".localhost")) {
+    throw new Error(`refused private browser url host: ${host}`);
+  }
+  if (isIP(host) !== 0) {
+    if (isPrivateOrReservedIp(host)) {
+      throw new Error(`refused private browser url host: ${host}`);
+    }
+    return parsed;
+  }
+  const resolver = options.lookup ?? dnsLookup;
+  let records: Array<{ address: string }>;
+  try {
+    const looked = await resolver(host, { all: true, verbatim: true });
+    records = Array.isArray(looked) ? looked : [looked];
+  } catch {
+    throw new Error(`refused browser url host (DNS lookup failed): ${host}`);
+  }
+  if (!records.length) {
+    throw new Error(`refused browser url host (DNS lookup failed): ${host}`);
+  }
+  for (const record of records) {
+    if (isPrivateOrReservedIp(record.address)) {
+      throw new Error(
+        `refused private browser url target: ${host} -> ${record.address}`,
+      );
+    }
+  }
+  return parsed;
 }
 
 export function chromeUserDataDir(home = homedir(), platform = process.platform): string {
@@ -587,21 +743,16 @@ export async function runBrowser(
       await closeBrowser();
       return { text: "browser closed", isError: false };
     }
-    const sess = await ensureSession(dataDir, env);
-    const mode = sess.real ? "real-profile" : "ephemeral";
+    let safeUrl: URL | null = null;
     if (action === "open" || action === "navigate") {
       const url = String(args.url || "").trim();
       if (!url) return { text: "browser open needs a url", isError: true };
-      let parsedUrl: URL;
-      try {
-        parsedUrl = new URL(url);
-      } catch {
-        return { text: `invalid browser url: ${url}`, isError: true };
-      }
-      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-        return { text: `refused browser url scheme: ${parsedUrl.protocol}`, isError: true };
-      }
-      await sendCdp(sess, "Page.navigate", { url });
+      safeUrl = await assertSafeBrowserUrl(url, { env });
+    }
+    const sess = await ensureSession(dataDir, env);
+    const mode = sess.real ? "real-profile" : "ephemeral";
+    if (action === "open" || action === "navigate") {
+      await sendCdp(sess, "Page.navigate", { url: safeUrl!.href });
       await new Promise((resolve) => setTimeout(resolve, 1200));
       try {
         await attachPage(sess);

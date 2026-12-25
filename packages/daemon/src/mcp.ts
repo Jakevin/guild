@@ -349,8 +349,25 @@ export function listHostMcp(home = homedir()): McpServer[] {
   return out;
 }
 
-export function listActiveMcp(dataDir: string, home = homedir()): McpServer[] {
+/**
+ * Whether host MCP configs (~/.claude.json, ~/.cursor/mcp.json, ~/.codex/config.toml)
+ * load automatically alongside {GUILD_HOME}/mcp.json.
+ * Defaults on to match README/SECURITY.md and existing tests; set
+ * GUILD_ALLOW_HOST_MCP=0 (or false/no/off) to require explicit import.
+ */
+export function hostMcpEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = (env.GUILD_ALLOW_HOST_MCP ?? "1").trim().toLowerCase();
+  if (!raw) return true;
+  return raw !== "0" && raw !== "false" && raw !== "no" && raw !== "off";
+}
+
+export function listActiveMcp(
+  dataDir: string,
+  home = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): McpServer[] {
   const guild = listGuildMcp(dataDir);
+  if (!hostMcpEnabled(env)) return guild;
   const taken = new Set(guild.map((server) => server.name.toLowerCase()));
   const host = listHostMcp(home).filter(
     (server) => !taken.has(server.name.toLowerCase()),
@@ -367,9 +384,10 @@ export function importHostMcp(dataDir: string, hostId: string): McpServer {
 export async function listMcpToolRefs(
   dataDir: string,
   home = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<McpToolRef[]> {
   const listed = await Promise.all(
-    listActiveMcp(dataDir, home).map(async (server) => {
+    listActiveMcp(dataDir, home, env).map(async (server) => {
       if (server.launch.url && !server.launch.command) return [];
       try {
         const session = await sessionFor(server);
@@ -395,11 +413,12 @@ export async function callMcpTool(
   args: Record<string, unknown>,
   catalog: McpToolRef[] = [],
   home = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ text: string; isError: boolean }> {
   const ref =
     catalog.find((item) => item.callName === call) || parseCallName(call);
   if (!ref) return { text: `unknown mcp tool: ${call}`, isError: true };
-  const server = listActiveMcp(dataDir, home).find(
+  const server = listActiveMcp(dataDir, home, env).find(
     (item) => item.name === ref.server,
   );
   if (!server) return { text: `mcp server not connected: ${ref.server}`, isError: true };

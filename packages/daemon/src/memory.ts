@@ -32,9 +32,21 @@ export function stampMemoryUpdated(text: string, now = new Date()): string {
 
 export function redactSecrets(text: string): string {
   return String(text || "")
+    .replace(/\bsk-ant-[A-Za-z0-9_-]{8,}\b/g, "[redacted-key]")
     .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[redacted-key]")
-    .replace(/\bBearer\s+[A-Za-z0-9._\-]{8,}\b/gi, "Bearer [redacted]")
-    .replace(/\b(api[_-]?key|secret|token)\s*[:=]\s*\S+/gi, "$1=[redacted]");
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "[redacted-key]")
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[redacted-key]")
+    .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, "[redacted-key]")
+    .replace(/\bAIza[0-9A-Za-z_-]{35}\b/g, "[redacted-key]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b/gi, "Bearer [redacted]")
+    .replace(
+      /([?&](?:token|api[_-]?key|access_token|client_secret)=)[^&#\s"'<>]+/gi,
+      "$1[redacted]",
+    )
+    .replace(
+      /\b(api[_-]?key|access[_-]?token|client[_-]?secret|secret|token)\s*[:=]\s*(?!\[redacted\])[^\s&#"'`,;)}\]]+/gi,
+      "$1=[redacted]",
+    );
 }
 
 const ACT_TOOLS = new Set([

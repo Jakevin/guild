@@ -8,6 +8,7 @@ import {
   callMcpTool,
   callName,
   closeMcpSessions,
+  hostMcpEnabled,
   listActiveMcp,
   listGuildMcp,
   listHostMcp,
@@ -209,6 +210,48 @@ args = [${JSON.stringify(ECHO)}]
   );
   assert.equal(result.isError, false);
   assert.match(result.text, /host-direct/);
+  closeMcpSessions();
+});
+
+test("GUILD_ALLOW_HOST_MCP=0 disables auto-loading host MCP while keeping discovery and mcp.json", async () => {
+  assert.equal(hostMcpEnabled({}), true);
+  assert.equal(hostMcpEnabled({ GUILD_ALLOW_HOST_MCP: "1" }), true);
+  assert.equal(hostMcpEnabled({ GUILD_ALLOW_HOST_MCP: "0" }), false);
+  assert.equal(hostMcpEnabled({ GUILD_ALLOW_HOST_MCP: "false" }), false);
+  assert.equal(hostMcpEnabled({ GUILD_ALLOW_HOST_MCP: "no" }), false);
+  assert.equal(hostMcpEnabled({ GUILD_ALLOW_HOST_MCP: "off" }), false);
+
+  const home = tempDir();
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  writeFileSync(
+    join(home, ".codex", "config.toml"),
+    `[mcp_servers.host_echo]
+command = ${JSON.stringify(process.execPath)}
+args = [${JSON.stringify(ECHO)}]
+`,
+  );
+  const dir = tempDir();
+  upsertGuildMcp(dir, "guild_echo", {
+    command: process.execPath,
+    args: [ECHO],
+  });
+  const env = { GUILD_ALLOW_HOST_MCP: "0" };
+
+  assert.ok(listHostMcp(home).some((item) => item.name === "host_echo"));
+  const active = listActiveMcp(dir, home, env);
+  assert.deepEqual(active.map((item) => item.name), ["guild_echo"]);
+  const refs = await listMcpToolRefs(dir, home, env);
+  assert.deepEqual(refs.map((item) => item.server), ["guild_echo"]);
+  const denied = await callMcpTool(
+    dir,
+    callName("host_echo", "echo"),
+    { text: "nope" },
+    [],
+    home,
+    env,
+  );
+  assert.equal(denied.isError, true);
+  assert.match(denied.text, /not connected/);
   closeMcpSessions();
 });
 

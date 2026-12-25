@@ -18,6 +18,7 @@ import {
   MEMORY_FILE_CAP,
   parseTidyMemory,
   parseVerifyVerdict,
+  redactSecrets,
   shouldHarvestMemory,
   shouldVerifyMemory,
   stampMemoryUpdated,
@@ -586,6 +587,43 @@ test("parseTidyMemory redacts secrets and clips to MEMORY_FILE_CAP", () => {
   assert.match(parsed.body, /Bearer \[redacted\]/);
   assert.match(parsed.body, /api_key=\[redacted\]/);
   assert.ok(parsed.body.length <= MEMORY_FILE_CAP + 64);
+});
+
+test("redactSecrets scrubs common API keys, bearer tokens, and URL query params without short-prose false positives", () => {
+  const sample = [
+    "ant=sk-ant-api03-abcdefghijklmnop",
+    "oai=sk-proj-1234567890abcdef",
+    "ghp=ghp_123456789012345678901234567890",
+    "gho=gho_123456789012345678901234567890",
+    "ghu=ghu_123456789012345678901234567890",
+    "ghs=ghs_123456789012345678901234567890",
+    "ghr=ghr_123456789012345678901234567890",
+    "pat=github_pat_11ABCDEFG0_1234567890abcdef",
+    "aws=AKIAIOSFODNN7EXAMPLE",
+    "slack=xoxb-1234567890-abcdef1234",
+    "slack2=xoxp-9876543210-zyxwvu9876",
+    "gcp=AIzaSyA12345678901234567890123456789012",
+    "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.signature",
+    "https://api.example.com/v1?token=tok123&api_key=key456&page=2",
+    "https://api.example.com/cb?access_token=acc789&client_secret=sec000#top",
+  ].join("\n");
+  const redacted = redactSecrets(sample);
+  assert.doesNotMatch(redacted, /sk-ant-api03/);
+  assert.doesNotMatch(redacted, /sk-proj-/);
+  assert.doesNotMatch(redacted, /gh[pousr]_123456/);
+  assert.doesNotMatch(redacted, /github_pat_11/);
+  assert.doesNotMatch(redacted, /AKIAIOSFODNN7EXAMPLE/);
+  assert.doesNotMatch(redacted, /xox[bp]-/);
+  assert.doesNotMatch(redacted, /AIzaSyA/);
+  assert.doesNotMatch(redacted, /eyJhbGciOiJIUzI1NiJ9/);
+  assert.doesNotMatch(redacted, /tok123|key456|acc789|sec000/);
+  assert.match(redacted, /Bearer \[redacted\]/);
+  assert.match(redacted, /\?token=\[redacted\]&api_key=\[redacted\]&page=2/);
+  assert.match(redacted, /\?access_token=\[redacted\]&client_secret=\[redacted\]#top/);
+  assert.equal(redactSecrets(redacted), redacted);
+
+  const prose = "The token budget is 4000, task-manager is ok, Bearer auth is enabled, sk-short is not a key.";
+  assert.equal(redactSecrets(prose), prose);
 });
 
 test("harvestBotMemory honors verified override and MemoryService verifies once per turn and serializes writes", async () => {
