@@ -13,8 +13,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { snapshotBeforeWrite } from "../checkpoints.ts";
+import { runHooks } from "../hooks.ts";
 import { listHostSkills } from "../host-skills.ts";
 import { redactSecrets } from "../memory.ts";
+import { wrapShellCommand } from "../os-sandbox.ts";
 import {
   defaultWorkspace,
   gateTool,
@@ -73,10 +76,57 @@ export async function executeTool(
     const refused = gateTool(name, args, ctx);
     if (refused) return refused;
     attachSpawnHandles(ctx);
-    if (ctx.dispatch) {
-      return await ctx.dispatch(name, args, ctx);
+    const hints: string[] = [];
+    if (ctx.dataDir?.trim()) {
+      const pre = await runHooks(
+        {
+          event: "PreToolUse",
+          tool: name,
+          args,
+          roomId: ctx.roomId,
+          sandbox: parseSandbox(ctx.sandbox),
+        },
+        {
+          dataDir: ctx.dataDir,
+          cwd: ctx.workspace,
+          env: ctx.env,
+          signal: ctx.signal,
+        },
+      );
+      if (pre.blocked) {
+        return { text: pre.reason || "blocked by PreToolUse hook", isError: true };
+      }
+      hints.push(...pre.hints);
     }
-    return await builtinExecute(name, args, ctx);
+    const outcome = ctx.dispatch
+      ? await ctx.dispatch(name, args, ctx)
+      : await builtinExecute(name, args, ctx);
+    if (ctx.dataDir?.trim()) {
+      const post = await runHooks(
+        {
+          event: "PostToolUse",
+          tool: name,
+          args,
+          roomId: ctx.roomId,
+          sandbox: parseSandbox(ctx.sandbox),
+          outcome,
+        },
+        {
+          dataDir: ctx.dataDir,
+          cwd: ctx.workspace,
+          env: ctx.env,
+          signal: ctx.signal,
+        },
+      );
+      hints.push(...post.hints);
+    }
+    if (hints.length) {
+      return {
+        ...outcome,
+        text: outcome.text ? `${outcome.text}\n${hints.join("\n")}` : hints.join("\n"),
+      };
+    }
+    return outcome;
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") throw error;
     return {
@@ -108,6 +158,7 @@ export async function builtinExecute(
           signal: ctx.signal,
           dataDir: ctx.dataDir,
           roomId: ctx.roomId,
+          env: ctx.env,
         },
       );
     }
@@ -120,6 +171,7 @@ export async function builtinExecute(
         asString(args.path),
         asString(args.content, true),
         pathBase,
+        ctx,
       );
     }
     if (name === "list") return listDir(asString(args.path), pathBase);
@@ -424,6 +476,7 @@ async function runCommand(
     signal?: AbortSignal;
     dataDir?: string;
     roomId?: string;
+    env?: NodeJS.ProcessEnv;
   } = {},
 ): Promise<ToolOutcome> {
   const cmd = command.trim();
@@ -437,15 +490,27 @@ async function runCommand(
     throw err;
   }
   const cwd = workdir.trim() ? resolveUserPath(workdir, defaultCwd) : defaultCwd;
-  const shell = process.env.SHELL || "/bin/zsh";
+  const runEnv = opts.env ?? process.env;
+  const shell = runEnv.SHELL || process.env.SHELL || "/bin/zsh";
+  const wrapped = wrapShellCommand(cmd, {
+    shell,
+    cwd,
+    dataDir: opts.dataDir,
+    env: runEnv,
+  });
+  if (wrapped.error) {
+    return { text: wrapped.error, isError: true };
+  }
+  const sandboxNote = wrapped.note;
+  const withNote = (items: string[]) => (sandboxNote ? [...items, sandboxNote] : items);
   const timeoutMs =
     opts.timeoutSec !== undefined
       ? Math.max(1, Math.round(opts.timeoutSec * 1000))
       : undefined;
   return await new Promise<ToolOutcome>((resolve, reject) => {
-    const child = spawn(shell, ["-lc", cmd], {
+    const child = spawn(wrapped.file, wrapped.args, {
       cwd,
-      env: process.env,
+      env: runEnv,
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
     });
@@ -527,7 +592,7 @@ async function runCommand(
           text: formatRunOutput({
             stdout,
             stderr,
-            extra: [`[timed out after ${timeoutMs}ms]`],
+            extra: withNote([`[timed out after ${timeoutMs}ms]`]),
             dataDir: opts.dataDir,
             roomId: opts.roomId,
           }),
@@ -540,7 +605,7 @@ async function runCommand(
           text: formatRunOutput({
             stdout,
             stderr,
-            extra: ["[exit code: 0]"],
+            extra: withNote(["[exit code: 0]"]),
             dataDir: opts.dataDir,
             roomId: opts.roomId,
           }),
@@ -553,7 +618,7 @@ async function runCommand(
           text: formatRunOutput({
             stdout,
             stderr,
-            extra: [`[exit code: ${code}]`],
+            extra: withNote([`[exit code: ${code}]`]),
             dataDir: opts.dataDir,
             roomId: opts.roomId,
           }),
@@ -561,12 +626,13 @@ async function runCommand(
         });
         return;
       }
+      const body = clipToolOutput(stderr.trim() || "command failed", {
+        dataDir: opts.dataDir,
+        roomId: opts.roomId,
+        redact: true,
+      });
       finish({
-        text: clipToolOutput(stderr.trim() || "command failed", {
-          dataDir: opts.dataDir,
-          roomId: opts.roomId,
-          redact: true,
-        }),
+        text: sandboxNote ? `${body}\n${sandboxNote}` : body,
         isError: true,
       });
     });
@@ -592,11 +658,31 @@ function readFile(
   };
 }
 
-function writeFile(path: string, content: string, base = HOME): ToolOutcome {
+function writeFile(
+  path: string,
+  content: string,
+  base = HOME,
+  ctx: Pick<ToolContext, "dataDir" | "roomId"> = {},
+): ToolOutcome {
   const target = resolveUserPath(path, base);
+  let warning: string | undefined;
+  if (ctx.dataDir?.trim()) {
+    const snap = snapshotBeforeWrite({
+      dataDir: ctx.dataDir,
+      roomId: ctx.roomId,
+      targetPath: target,
+    });
+    if (!snap.saved) {
+      warning = snap.warning;
+    }
+  }
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, content);
-  return { text: `wrote ${target} (${content.length} bytes)`, isError: false };
+  const msg = `wrote ${target} (${content.length} bytes)`;
+  return {
+    text: warning ? `${msg}\n[${warning}]` : msg,
+    isError: false,
+  };
 }
 
 function listDir(path: string, base = HOME): ToolOutcome {
