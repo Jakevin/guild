@@ -7,8 +7,12 @@ import { test } from "node:test";
 import {
   clampEffort,
   fromModelsDevModel,
+  fromModelsDevPricing,
   fromOpenRouterModel,
+  fromOpenRouterPricing,
+  modelPricingFor,
   reasoningFor,
+  refreshReasoningCatalog,
   resolveReasoning,
   reasoningPayload,
   resetReasoningCatalog,
@@ -498,4 +502,96 @@ test("chat and settings pickers fill efforts from the model, not four hardcoded 
     settingsCss,
     /\.model-row \{[\s\S]*?border:\s*1px solid var\(--line\)/,
   );
+});
+
+test("model pricing parses from models.dev and OpenRouter without extra requests", async () => {
+  assert.deepEqual(
+    fromModelsDevPricing({
+      cost: { input: 3, output: 15, cache_read: 0.3 },
+    }),
+    { inputPerMillion: 3, outputPerMillion: 15, cacheReadPerMillion: 0.3 },
+  );
+  assert.equal(fromModelsDevPricing({ cost: { input: -1 } }), undefined);
+  assert.equal(fromModelsDevPricing({}), undefined);
+
+  assert.deepEqual(
+    fromOpenRouterPricing({
+      id: "anthropic/claude-sonnet-4",
+      pricing: {
+        prompt: "0.000003",
+        completion: "0.000015",
+        input_cache_read: "0.0000003",
+      },
+    }),
+    { inputPerMillion: 3, outputPerMillion: 15, cacheReadPerMillion: 0.3 },
+  );
+  // OpenRouter dynamic/variable pricing uses "-1".
+  assert.equal(
+    fromOpenRouterPricing({ pricing: { prompt: "-1", completion: "-1" } }),
+    undefined,
+  );
+
+  resetReasoningCatalog();
+  const urls: string[] = [];
+  await refreshReasoningCatalog(true, async (input) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.includes("models.dev")) {
+      return new Response(
+        JSON.stringify({
+          openai: {
+            models: {
+              "gpt-4o-mini": {
+                reasoning: false,
+                cost: { input: 0.15, output: 0.6, cache_read: 0.075 },
+              },
+            },
+          },
+          anthropic: {
+            models: {
+              "claude-sonnet-4": {
+                reasoning: true,
+                cost: { input: 3, output: 15, cache_read: 0.3 },
+              },
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        data: [
+          {
+            id: "x-ai/grok-4.6",
+            pricing: { prompt: "0.000002", completion: "0.00001" },
+          },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  });
+  assert.equal(urls.length, 2);
+  // Non-reasoning models still get pricing captured.
+  assert.deepEqual(modelPricingFor("openai", "gpt-4o-mini"), {
+    inputPerMillion: 0.15,
+    outputPerMillion: 0.6,
+    cacheReadPerMillion: 0.075,
+  });
+  assert.deepEqual(modelPricingFor("anthropic-oauth", "claude-sonnet-4"), {
+    inputPerMillion: 3,
+    outputPerMillion: 15,
+    cacheReadPerMillion: 0.3,
+  });
+  assert.deepEqual(modelPricingFor("openrouter", "x-ai/grok-4.6"), {
+    inputPerMillion: 2,
+    outputPerMillion: 10,
+  });
+  assert.deepEqual(modelPricingFor("xai", "grok-4.6"), {
+    inputPerMillion: 2,
+    outputPerMillion: 10,
+  });
+  assert.equal(modelPricingFor("commandcode", "claude-sonnet-4"), undefined);
+  assert.equal(modelPricingFor("antigravity", "gemini-2.5-pro"), undefined);
+  resetReasoningCatalog();
 });

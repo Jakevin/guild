@@ -357,6 +357,8 @@ export async function packHistory(input: {
   selfAuthor?: string;
   roomId?: string;
   onCompact?: (checkpoint: CompactCheckpoint) => void;
+  /** Best-effort hook invoked before dropped messages are summarized away. */
+  onBeforeCompact?: (droppedMessages: HistoryItem[]) => void | Promise<void>;
   onProgress?: (update: ToolProgress) => void;
   signal?: AbortSignal;
   skipDefer?: boolean;
@@ -389,6 +391,13 @@ export async function packHistory(input: {
     summary = input.checkpoint!.summary;
     checkpoint = input.checkpoint!;
   } else {
+    if (input.onBeforeCompact) {
+      try {
+        await input.onBeforeCompact([...plan.old]);
+      } catch {
+        /* best-effort memory flush: never fail compaction */
+      }
+    }
     input.onProgress?.({
       thinking: "整理上文…",
       traces: [

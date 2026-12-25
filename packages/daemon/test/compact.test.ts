@@ -416,3 +416,96 @@ test("a matching checkpoint is reused instead of summarizing again", () => {
   assert.equal(canReuseCheckpoint(checkpoint, old), true);
   assert.equal(canReuseCheckpoint(checkpoint, old.slice(0, 7)), false);
 });
+
+test("onBeforeCompact runs with dropped messages before summarizing and survives errors", async () => {
+  const history = items(16, "y".repeat(1_200));
+  const order: string[] = [];
+  let flushedIds: string[] = [];
+
+  const ok = await packHistory({
+    system: "You are RD.",
+    history,
+    userMessage: "what next",
+    dataDir: tempDir(),
+    tokenLimit: 1_500,
+    summarize: "local",
+    onBeforeCompact: async (dropped) => {
+      order.push("flush");
+      flushedIds = dropped.map((item) => item.id || "");
+      dropped.pop(); // ensure hook cannot mutate caller slice
+    },
+    onCompact: () => {
+      order.push("compact");
+    },
+  });
+  assert.equal(ok.compacted, true);
+  assert.deepEqual(order, ["flush", "compact"]);
+  assert.ok(flushedIds.length > 0);
+  assert.equal(flushedIds.length, ok.checkpoint?.messageCount);
+  assert.equal(flushedIds[0], history[0].id);
+
+  // Reusing the exact checkpoint does not re-trigger flush.
+  let reusedCalls = 0;
+  const reused = await packHistory({
+    system: "You are RD.",
+    history,
+    userMessage: "what next",
+    dataDir: tempDir(),
+    tokenLimit: 1_500,
+    summarize: "local",
+    checkpoint: ok.checkpoint,
+    onBeforeCompact: async () => {
+      reusedCalls += 1;
+    },
+  });
+  assert.equal(reused.compacted, true);
+  assert.equal(reusedCalls, 0);
+
+  // Rejected async flush never aborts compaction.
+  const survived = await packHistory({
+    system: "You are RD.",
+    history,
+    userMessage: "what next",
+    dataDir: tempDir(),
+    tokenLimit: 1_500,
+    summarize: "local",
+    onBeforeCompact: async () => {
+      throw new Error("memory store offline");
+    },
+  });
+  assert.equal(survived.compacted, true);
+  assert.ok(survived.checkpoint?.summary);
+});
+
+test("compactIdleRooms forwards best-effort onBeforeCompact hook", async () => {
+  resetRoomUsageForTests();
+  resetIdleCompactLockForTests();
+  const dataDir = tempDir();
+  const store = new GuildStore(dataDir);
+  try {
+    const general = store.listChannels().find((room) => room.id === "channel-general");
+    assert.ok(general);
+    const rd = store.listBots().find((bot) => bot.handle === "rd");
+    assert.ok(rd);
+    fillFat(store, general.id, rd.id);
+
+    let seen = 0;
+    const res = await compactIdleRooms(store, {}, {
+      idleMs: 0,
+      tokenLimit: 1_500,
+      summarize: "local",
+      limit: 1,
+      onBeforeCompact: async (dropped) => {
+        seen = dropped.length;
+        throw new Error("best-effort failure");
+      },
+    });
+    assert.ok(seen > 0);
+    assert.equal(res.find((row) => row.roomId === general.id)?.compacted, true);
+    assert.ok(store.readCompact(general.id)?.summary);
+  } finally {
+    store.close();
+    resetIdleCompactLockForTests();
+    resetRoomUsageForTests();
+  }
+});

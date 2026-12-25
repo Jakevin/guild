@@ -88,10 +88,18 @@ export function pickDefaultEffort(efforts: string[]): string | undefined {
   return efforts[0];
 }
 
+export type ModelPricing = {
+  inputPerMillion?: number;
+  outputPerMillion?: number;
+  cacheReadPerMillion?: number;
+};
+
 type CatalogMaps = {
   at: number;
   dev: Map<string, ModelReasoning>;
   openrouter: Map<string, ModelReasoning>;
+  devPricing: Map<string, ModelPricing>;
+  openrouterPricing: Map<string, ModelPricing>;
   gatewayEfforts: string[];
 };
 
@@ -178,31 +186,97 @@ export function fromOpenRouterModel(raw: unknown): ModelReasoning | undefined {
   return spec;
 }
 
-function indexDev(data: unknown): Map<string, ModelReasoning> {
-  const out = new Map<string, ModelReasoning>();
-  if (!data || typeof data !== "object") return out;
+function nonNegNumber(raw: unknown): number | undefined {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw >= 0 ? raw : undefined;
+  }
+  return undefined;
+}
+
+function perTokenToPerMillion(raw: unknown): number | undefined {
+  if (typeof raw !== "string" && typeof raw !== "number") return undefined;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) return undefined;
+  return Math.round(parsed * 1_000_000 * 1e6) / 1e6;
+}
+
+export function fromModelsDevPricing(raw: unknown): ModelPricing | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const cost = (raw as Record<string, unknown>).cost;
+  if (!cost || typeof cost !== "object" || Array.isArray(cost)) return undefined;
+  const rec = cost as Record<string, unknown>;
+  const input = nonNegNumber(rec.input);
+  const output = nonNegNumber(rec.output);
+  const cacheRead = nonNegNumber(rec.cache_read);
+  if (input === undefined && output === undefined && cacheRead === undefined) {
+    return undefined;
+  }
+  const pricing: ModelPricing = {};
+  if (input !== undefined) pricing.inputPerMillion = input;
+  if (output !== undefined) pricing.outputPerMillion = output;
+  if (cacheRead !== undefined) pricing.cacheReadPerMillion = cacheRead;
+  return pricing;
+}
+
+export function fromOpenRouterPricing(raw: unknown): ModelPricing | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const pricingRaw = (raw as Record<string, unknown>).pricing;
+  if (!pricingRaw || typeof pricingRaw !== "object" || Array.isArray(pricingRaw)) {
+    return undefined;
+  }
+  const rec = pricingRaw as Record<string, unknown>;
+  const input = perTokenToPerMillion(rec.prompt);
+  const output = perTokenToPerMillion(rec.completion);
+  const cacheRead = perTokenToPerMillion(rec.input_cache_read);
+  if (input === undefined && output === undefined && cacheRead === undefined) {
+    return undefined;
+  }
+  const pricing: ModelPricing = {};
+  if (input !== undefined) pricing.inputPerMillion = input;
+  if (output !== undefined) pricing.outputPerMillion = output;
+  if (cacheRead !== undefined) pricing.cacheReadPerMillion = cacheRead;
+  return pricing;
+}
+
+function indexDev(data: unknown): {
+  reasoning: Map<string, ModelReasoning>;
+  pricing: Map<string, ModelPricing>;
+} {
+  const reasoning = new Map<string, ModelReasoning>();
+  const pricing = new Map<string, ModelPricing>();
+  if (!data || typeof data !== "object") return { reasoning, pricing };
   for (const [pid, prov] of Object.entries(data as Record<string, unknown>)) {
     if (!prov || typeof prov !== "object") continue;
     const models = (prov as { models?: Record<string, unknown> }).models;
     if (!models || typeof models !== "object") continue;
     for (const [mid, model] of Object.entries(models)) {
-      const spec = fromModelsDevModel(model);
-      if (!spec) continue;
       const provider = pid.toLowerCase();
       const modelKey = mid.toLowerCase();
-      out.set(`${provider}/${modelKey}`, spec);
       const bare = (modelKey.split("/").pop() || modelKey).toLowerCase();
-      out.set(`${provider}/${bare}`, spec);
+      const spec = fromModelsDevModel(model);
+      if (spec) {
+        reasoning.set(`${provider}/${modelKey}`, spec);
+        reasoning.set(`${provider}/${bare}`, spec);
+      }
+      const price = fromModelsDevPricing(model);
+      if (price) {
+        pricing.set(`${provider}/${modelKey}`, price);
+        pricing.set(`${provider}/${bare}`, price);
+      }
     }
   }
-  return out;
+  return { reasoning, pricing };
 }
 
 function indexOpenRouter(data: unknown): {
   map: Map<string, ModelReasoning>;
+  pricing: Map<string, ModelPricing>;
   gateway: string[];
 } {
   const map = new Map<string, ModelReasoning>();
+  const pricing = new Map<string, ModelPricing>();
   const seen = new Set<string>();
   const rows = Array.isArray(data)
     ? data
@@ -210,35 +284,44 @@ function indexOpenRouter(data: unknown): {
       ? ((data as { data: unknown[] }).data)
       : [];
   for (const row of rows) {
-    const spec = fromOpenRouterModel(row);
-    if (!spec) continue;
     const id =
       row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string"
         ? (row as { id: string }).id
         : "";
     if (!id) continue;
     const slug = id.toLowerCase();
-    map.set(slug, spec);
     const bare = slug.split("/").pop() || slug;
-    if (bare !== slug && !map.has(bare)) map.set(bare, spec);
-    for (const effort of spec.supportedEfforts ?? []) seen.add(effort);
+    const spec = fromOpenRouterModel(row);
+    if (spec) {
+      map.set(slug, spec);
+      if (bare !== slug && !map.has(bare)) map.set(bare, spec);
+      for (const effort of spec.supportedEfforts ?? []) seen.add(effort);
+    }
+    const price = fromOpenRouterPricing(row);
+    if (price) {
+      pricing.set(slug, price);
+      if (bare !== slug && !pricing.has(bare)) pricing.set(bare, price);
+    }
   }
   const gateway = EFFORT_RANK.filter((key) => seen.has(key));
   for (const key of seen) {
     if (!gateway.includes(key)) gateway.push(key);
   }
-  return { map, gateway };
+  return { map, pricing, gateway };
 }
 
 export function setReasoningCatalogForTests(input: {
   dev?: unknown;
   openrouter?: unknown;
 }): void {
+  const dev = indexDev(input.dev ?? {});
   const openrouter = indexOpenRouter(input.openrouter ?? { data: [] });
   maps = {
     at: Date.now(),
-    dev: indexDev(input.dev ?? {}),
+    dev: dev.reasoning,
     openrouter: openrouter.map,
+    devPricing: dev.pricing,
+    openrouterPricing: openrouter.pricing,
     gatewayEfforts: openrouter.gateway,
   };
 }
@@ -274,11 +357,15 @@ export async function refreshReasoningCatalog(
   ]);
   let dev = maps?.dev ?? new Map<string, ModelReasoning>();
   let openrouter = maps?.openrouter ?? new Map<string, ModelReasoning>();
+  let devPricing = maps?.devPricing ?? new Map<string, ModelPricing>();
+  let openrouterPricing = maps?.openrouterPricing ?? new Map<string, ModelPricing>();
   let gateway = maps?.gatewayEfforts ?? [];
   let got = false;
   if (devRes.status === "fulfilled" && devRes.value.ok) {
     try {
-      dev = indexDev(await devRes.value.json());
+      const indexed = indexDev(await devRes.value.json());
+      dev = indexed.reasoning;
+      devPricing = indexed.pricing;
       got = true;
     } catch {
       /* keep previous */
@@ -288,6 +375,7 @@ export async function refreshReasoningCatalog(
     try {
       const indexed = indexOpenRouter(await orRes.value.json());
       openrouter = indexed.map;
+      openrouterPricing = indexed.pricing;
       gateway = indexed.gateway;
       got = true;
     } catch {
@@ -300,6 +388,8 @@ export async function refreshReasoningCatalog(
     at: Date.now(),
     dev,
     openrouter,
+    devPricing,
+    openrouterPricing,
     gatewayEfforts: gateway,
   };
 }
@@ -310,11 +400,55 @@ function fillNullEfforts(spec: ModelReasoning): ModelReasoning {
   return { ...spec, supportedEfforts: [...maps.gatewayEfforts] };
 }
 
-function catalogGet(
-  table: Map<string, ModelReasoning>,
-  key: string,
-): ModelReasoning | undefined {
+function catalogGet<T>(table: Map<string, T>, key: string): T | undefined {
   return table.get(key) ?? table.get(key.toLowerCase());
+}
+
+function lookupCatalog<T>(
+  providerId: string,
+  modelId: string,
+  baseUrl: string | undefined,
+  devTable: Map<string, T>,
+  orTable: Map<string, T>,
+): { value: T; fromOpenRouter: boolean } | undefined {
+  const provider = String(providerId || "").trim().toLowerCase();
+  const model = String(modelId || "").trim();
+  if (!provider || !model) return undefined;
+  // Command Code picks thinking depth itself. Do not borrow models.dev
+  // efforts or pricing — the endpoint does not expose them.
+  if (
+    provider === "commandcode" ||
+    provider === "command-code" ||
+    provider === "command_code" ||
+    provider === "antigravity" ||
+    provider === "agy" ||
+    provider === "gemini-web"
+  ) {
+    return undefined;
+  }
+  const bare = (model.split("/").pop() || model).toLowerCase();
+  const catalogs = catalogIdsFor(provider, baseUrl);
+
+  if (catalogs.includes("openrouter")) {
+    const hit = catalogGet(orTable, model) ?? catalogGet(orTable, bare);
+    if (hit !== undefined) return { value: hit, fromOpenRouter: true };
+  }
+
+  for (const devId of catalogs) {
+    const devHit =
+      catalogGet(devTable, `${devId}/${model}`) ??
+      catalogGet(devTable, `${devId}/${bare}`);
+    if (devHit !== undefined) return { value: devHit, fromOpenRouter: false };
+  }
+
+  for (const devId of catalogs) {
+    const prefix = OPENROUTER_PREFIX[devId] || OPENROUTER_PREFIX[provider];
+    if (!prefix) continue;
+    const orHit =
+      catalogGet(orTable, `${prefix}/${bare}`) ?? catalogGet(orTable, model);
+    if (orHit !== undefined) return { value: orHit, fromOpenRouter: true };
+  }
+  return undefined;
 }
 
 function hostOf(baseUrl?: string): string {
@@ -354,47 +488,31 @@ export function reasoningFor(
   baseUrl?: string,
 ): ModelReasoning | undefined {
   if (!maps) return undefined;
-  const provider = String(providerId || "").trim().toLowerCase();
-  const model = String(modelId || "").trim();
-  if (!provider || !model) return undefined;
-  // Command Code picks thinking depth itself. Do not borrow models.dev
-  // efforts — the picker would offer levels the endpoint does not take.
-  if (
-    provider === "commandcode" ||
-    provider === "command-code" ||
-    provider === "command_code" ||
-    provider === "antigravity" ||
-    provider === "agy" ||
-    provider === "gemini-web"
-  ) {
-    return undefined;
-  }
-  const bare = (model.split("/").pop() || model).toLowerCase();
-  const catalogs = catalogIdsFor(provider, baseUrl);
+  const hit = lookupCatalog(
+    providerId,
+    modelId,
+    baseUrl,
+    maps.dev,
+    maps.openrouter,
+  );
+  if (!hit) return undefined;
+  return hit.fromOpenRouter ? fillNullEfforts(hit.value) : hit.value;
+}
 
-  if (catalogs.includes("openrouter")) {
-    const hit =
-      catalogGet(maps.openrouter, model) ||
-      catalogGet(maps.openrouter, bare);
-    if (hit) return fillNullEfforts(hit);
-  }
-
-  for (const devId of catalogs) {
-    const devHit =
-      catalogGet(maps.dev, `${devId}/${model}`) ||
-      catalogGet(maps.dev, `${devId}/${bare}`);
-    if (devHit) return devHit;
-  }
-
-  for (const devId of catalogs) {
-    const prefix = OPENROUTER_PREFIX[devId] || OPENROUTER_PREFIX[provider];
-    if (!prefix) continue;
-    const orHit =
-      catalogGet(maps.openrouter, `${prefix}/${bare}`) ||
-      catalogGet(maps.openrouter, model);
-    if (orHit) return fillNullEfforts(orHit);
-  }
-  return undefined;
+/** Optional USD-per-million-token pricing captured from the existing models.dev / OpenRouter fetch. */
+export function modelPricingFor(
+  providerId: string,
+  modelId: string,
+  baseUrl?: string,
+): ModelPricing | undefined {
+  if (!maps) return undefined;
+  return lookupCatalog(
+    providerId,
+    modelId,
+    baseUrl,
+    maps.devPricing,
+    maps.openrouterPricing,
+  )?.value;
 }
 
 export function sanitizeModelReasoning(raw: unknown): ModelReasoning | undefined {

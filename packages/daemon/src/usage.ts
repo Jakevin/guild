@@ -112,6 +112,62 @@ export function promptTokensOf(
   );
 }
 
+export type TokenPricing = {
+  inputPerMillion?: number;
+  outputPerMillion?: number;
+  cacheReadPerMillion?: number;
+};
+
+export type BudgetCheck = {
+  ok: boolean;
+  over: boolean;
+  pct: number;
+};
+
+/**
+ * Estimate turn cost in USD.
+ * Returns `usage.costUsd` directly when already populated (> 0, e.g. Pi OAuth),
+ * otherwise computes from `pricing` assuming `input` excludes `cacheRead`
+ * (matching `promptTokensOf` / Anthropic & Pi conventions).
+ */
+export function estimateCostUsd(
+  usage?: Partial<ChatUsage> | null,
+  pricing?: TokenPricing | null,
+): number | undefined {
+  if (!usage) return undefined;
+  const existing = num(usage.costUsd);
+  if (existing !== undefined && existing > 0) return existing;
+  if (!pricing) return existing;
+  const inputRate = nonNeg(pricing.inputPerMillion);
+  const outputRate = nonNeg(pricing.outputPerMillion);
+  const cacheReadRate = nonNeg(pricing.cacheReadPerMillion);
+  let cost = 0;
+  let computed = false;
+  if (inputRate !== undefined) {
+    cost += ((nonNeg(usage.input) ?? 0) / 1_000_000) * inputRate;
+    computed = true;
+  }
+  if (outputRate !== undefined) {
+    cost += ((nonNeg(usage.output) ?? 0) / 1_000_000) * outputRate;
+    computed = true;
+  }
+  if (cacheReadRate !== undefined) {
+    cost += ((nonNeg(usage.cacheRead) ?? 0) / 1_000_000) * cacheReadRate;
+    computed = true;
+  }
+  return computed ? cost : existing;
+}
+
+/** Check spend against a USD cap. A non-positive or non-finite cap disables enforcement. */
+export function checkBudget(spentUsd: number, capUsd: number): BudgetCheck {
+  const spent = nonNeg(spentUsd) ?? 0;
+  if (typeof capUsd !== "number" || !Number.isFinite(capUsd) || capUsd <= 0) {
+    return { ok: true, over: false, pct: 0 };
+  }
+  const over = spent > capUsd;
+  return { ok: !over, over, pct: (spent / capUsd) * 100 };
+}
+
 export function withDuration(usage: ChatUsage, started: number): ChatUsage {
   usage.durationMs = Math.max(0, Date.now() - started);
   return usage;
@@ -119,6 +175,11 @@ export function withDuration(usage: ChatUsage, started: number): ChatUsage {
 
 function num(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function nonNeg(value: unknown): number | undefined {
+  const n = num(value);
+  return n !== undefined && n >= 0 ? n : undefined;
 }
 
 function sum(a?: number, b?: number): number | undefined {

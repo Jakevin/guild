@@ -4,6 +4,7 @@ import {
   planCompact,
   toHistoryItem,
   DEFAULT_AUTO_COMPACT_TOKENS,
+  type HistoryItem,
 } from "./compact.ts";
 import type { GuildStore } from "./store.ts";
 
@@ -16,6 +17,7 @@ export type IdleCompactOpts = {
   limit?: number;
   tokenLimit?: number;
   summarize?: "llm" | "local";
+  onBeforeCompact?: (droppedMessages: HistoryItem[]) => void | Promise<void>;
 };
 
 export type IdleCompactResult = {
@@ -103,6 +105,7 @@ async function runIdleCompact(
         summarize: opts.summarize ?? "llm",
         roomId: room.id,
         skipDefer: true,
+        onBeforeCompact: opts.onBeforeCompact,
         onCompact: (checkpoint) => {
           if (store.getLiveTurn(room.id)) return;
           if (store.lastMessageAt(room.id) !== stamp) return;
